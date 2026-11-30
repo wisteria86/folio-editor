@@ -1,0 +1,129 @@
+// Typed access to the desktop bridge (electron/preload.cjs), with browser fallbacks
+// so the app also runs with `npm run dev:web` for quick UI work.
+
+export interface OpenedFile {
+  path?: string
+  name: string
+  ext: string
+  base64?: string
+  text?: string
+}
+
+export interface SaveOptions {
+  path?: string | null
+  format: string
+  data: string
+  encoding: 'utf8' | 'base64'
+  suggestedName: string
+  saveAs?: boolean
+}
+
+export interface RecoverySnapshot {
+  savedAt: number
+  name: string
+  path: string | null
+  doc: unknown
+}
+
+interface FolioBridge {
+  isDesktop: true
+  platform: string
+  openDialog(): Promise<OpenedFile | null>
+  openPath(p: string): Promise<OpenedFile>
+  pendingOpen(): Promise<OpenedFile | null>
+  save(o: SaveOptions): Promise<{ path: string; name: string } | null>
+  exportPdf(o: { suggestedName: string; pageSize: string }): Promise<{ path: string; name: string } | null>
+  print(): Promise<{ ok: boolean }>
+  recent(): Promise<string[]>
+  reveal(p: string): Promise<void>
+  writeRecovery(s: RecoverySnapshot): Promise<void>
+  readRecovery(): Promise<RecoverySnapshot | null>
+  clearRecovery(): Promise<void>
+  confirmClose(info: { dirty: boolean; name: string }): Promise<'cancel' | 'save' | 'closed'>
+  setTitle(t: string): Promise<void>
+  onMenu(cb: (id: string) => void): () => void
+  onOpenPath(cb: (p: string) => void): () => void
+  onBeforeClose(cb: () => void): () => void
+}
+
+declare global {
+  interface Window { folio?: FolioBridge }
+}
+
+export const desktop = window.folio
+export const isMac = desktop ? desktop.platform === 'darwin' : /Mac/.test(navigator.platform)
+export const modKey = isMac ? '⌘' : 'Ctrl'
+
+const RECOVERY_KEY = 'folio-recovery'
+
+function download(name: string, blob: Blob) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+export function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+
+export const platform = {
+  async openDialog(): Promise<OpenedFile | null> {
+    if (desktop) return desktop.openDialog()
+    return new Promise((resolve) => {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = '.docx,.folio,.html,.htm,.md,.markdown,.txt'
+      input.onchange = async () => {
+        const f = input.files?.[0]
+        if (!f) return resolve(null)
+        const ext = f.name.split('.').pop()!.toLowerCase()
+        if (ext === 'docx') resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
+        else resolve({ name: f.name, ext, text: await f.text() })
+      }
+      input.click()
+    })
+  },
+
+  async save(o: SaveOptions) {
+    if (desktop) return desktop.save(o)
+    const bytes = o.encoding === 'base64' ? base64ToBytes(o.data) : new TextEncoder().encode(o.data)
+    download(o.suggestedName, new Blob([bytes as BlobPart]))
+    return { path: '', name: o.suggestedName }
+  },
+
+  async exportPdf(suggestedName: string, pageSize: string) {
+    if (desktop) return desktop.exportPdf({ suggestedName, pageSize })
+    window.print() // browser: the print dialog offers "Save as PDF"
+    return null
+  },
+
+  async print() {
+    if (desktop) return desktop.print()
+    window.print()
+    return { ok: true }
+  },
+
+  async writeRecovery(s: RecoverySnapshot) {
+    if (desktop) return desktop.writeRecovery(s)
+    localStorage.setItem(RECOVERY_KEY, JSON.stringify(s))
+  },
+  async readRecovery(): Promise<RecoverySnapshot | null> {
+    if (desktop) return desktop.readRecovery()
+    try { return JSON.parse(localStorage.getItem(RECOVERY_KEY) || 'null') } catch { return null }
+  },
+  async clearRecovery() {
+    if (desktop) return desktop.clearRecovery()
+    localStorage.removeItem(RECOVERY_KEY)
+  },
+}
