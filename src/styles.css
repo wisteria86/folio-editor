@@ -423,3 +423,19 @@ button.primary:hover { filter: brightness(1.05); }
 .template-name { font-weight: 600; }
 .template-desc { font-size: 12px; color: var(--ink-3); line-height: 1.4; }
 @media print { .side { display: none !important; } .doc .comment-mark { background: none; border: 0; } }
+
+/* ---- Equations ---- */
+.math-inline { display: inline-block; padding: 0 2px; border-radius: 3px; cursor: pointer; }
+.math-block { display: block; text-align: center; margin: 0.6em 0; padding: 4px; border-radius: 4px; cursor: pointer; }
+.doc .math-inline:hover, .doc .math-block:hover { background: var(--hover); }
+.doc .math-inline.selected, .doc .math-block.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+.math-error { color: #c62828; font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
+.equation-preview { min-height: 64px; display: flex; align-items: center; justify-content: center; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #1d1d1f; overflow-x: auto; }
+.equation-error { color: #c62828; font-size: 12px; margin-top: 6px; }
+.equation-source { width: 100%; min-height: 72px; margin-top: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: vertical; box-sizing: border-box; }
+.equation-snippets, .equation-examples { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.equation-snippets button, .equation-examples button { font-size: 12px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.equation-snippets button:hover, .equation-examples button:hover { border-color: var(--accent); }
+.equation-examples::before { content: 'Examples:'; font-size: 12px; color: var(--ink-3); align-self: center; margin-right: 4px; }
+label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+@media print { .doc .math-inline:hover, .doc .math-block:hover { background: none; } }

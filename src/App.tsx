@@ -9,6 +9,7 @@ import { exportDocx } from './lib/docxExport'
 import { exportOdt } from './lib/odtExport'
 import { importOdt } from './lib/odtImport'
 import { exportRtf } from './lib/rtfExport'
+import { exportEpub } from './lib/epubExport'
 import { importRtf } from './lib/rtfImport'
 import { cleanHtml, expandForExport, fromFolio, markdownToHtml, textToHtml, toFolio, toHtmlPage, toMarkdown, toPlainText } from './lib/formats'
 import { WELCOME_HTML } from './lib/welcome'
@@ -19,7 +20,8 @@ import { Outline } from './components/Outline'
 import { Inspector } from './components/Inspector'
 import { FindBar } from './components/FindBar'
 import { Toolbar } from './components/Toolbar'
-import { TableDialog, SymbolDialog } from './components/Dialogs'
+import { TableDialog, SymbolDialog, EquationDialog } from './components/Dialogs'
+import 'katex/dist/katex.min.css'
 import { Footnotes } from './components/Footnotes'
 import type { Mark } from '@tiptap/pm/model'
 import { CommentsPanel } from './components/CommentsPanel'
@@ -56,6 +58,12 @@ export default function App() {
   const [showToolbar, setShowToolbar] = useState(() => localStorage.getItem('folio-toolbar') !== 'off')
   const [tableDialog, setTableDialog] = useState(false)
   const [symbolDialog, setSymbolDialog] = useState(false)
+  const [mathEdit, setMathEdit] = useState<{ pos: number | null; latex: string; display: boolean } | null>(null)
+  useEffect(() => {
+    const onEdit = (e: Event) => setMathEdit((e as CustomEvent).detail)
+    window.addEventListener('folio:edit-math', onEdit)
+    return () => window.removeEventListener('folio:edit-math', onEdit)
+  }, [])
   const [painter, setPainter] = useState<{ marks: readonly Mark[]; para: Record<string, unknown> } | null>(null)
   const [footnoteFocus, setFootnoteFocus] = useState<number | null>(null)
   const footnoteClick = useRef<(pos: number) => void>(() => {})
@@ -290,6 +298,7 @@ export default function App() {
       let encoding: 'utf8' | 'base64' = 'utf8'
       if (format === 'docx') { data = await exportDocx(editor.getJSON(), page, name, comments); encoding = 'base64' }
       else if (format === 'odt') { data = await exportOdt(editor.getJSON(), page, name, comments); encoding = 'base64' }
+      else if (format === 'epub') { data = await exportEpub(editor.getHTML(), name, author); encoding = 'base64' }
       else if (format === 'rtf') data = await exportRtf(editor.getJSON(), page, name, comments)
       else if (format === 'folio') data = toFolio(editor.getJSON(), page, comments)
       else if (format === 'html') data = toHtmlPage(expandForExport(editor.getHTML()), name, page)
@@ -301,7 +310,7 @@ export default function App() {
       toast(`Couldn't save: ${(err as Error).message}`, 'error')
       return null
     }
-  }, [editor, meta.name, page, toast, comments])
+  }, [editor, meta.name, page, toast, comments, author])
 
   // ---- Version history ----
   const docKey = meta.path || `unsaved:${baseName(meta.name)}`
@@ -364,6 +373,7 @@ export default function App() {
     showComments: () => { setShowInspector(true); setSideTab('comments') },
     insertTable: () => setTableDialog(true),
     insertSymbol: () => setSymbolDialog(true),
+    insertEquation: (display = false) => setMathEdit({ pos: null, latex: '', display }),
     toggleToolbar: () => setShowToolbar((v) => !v),
     addPageNumbers: () => { setPage((p) => ({ ...p, footer: { text: 'Page {page} of {pages}', align: 'center' } })); setDirty(true); toast('Page numbers added to the footer.', 'ok') },
     formatPainter: () => {
@@ -419,8 +429,13 @@ export default function App() {
       }
       else if (key === '\\') run(() => editor.chain().focus().unsetAllMarks().run())
     }
+    // Alt+= inserts an equation, as in Word.
+    const onAltKey = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'Equal' && editor?.isFocused) { e.preventDefault(); actions.insertEquation(false) }
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onAltKey)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keydown', onAltKey) }
   }, [editor, actions])
 
   // ---- Desktop menu, file-open requests, close confirmation ----
@@ -629,6 +644,31 @@ export default function App() {
       )}
       {tableDialog && <TableDialog editor={editor} onClose={() => setTableDialog(false)} />}
       {symbolDialog && <SymbolDialog editor={editor} onClose={() => setSymbolDialog(false)} />}
+      {mathEdit && (
+        <EquationDialog
+          initial={mathEdit.latex}
+          display={mathEdit.display}
+          isNew={mathEdit.pos == null}
+          onClose={() => { setMathEdit(null); editor.commands.focus() }}
+          onRemove={mathEdit.pos != null ? () => {
+            const pos = mathEdit.pos!
+            const node = editor.state.doc.nodeAt(pos)
+            if (node) editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run()
+            setMathEdit(null)
+          } : undefined}
+          onSave={(latex, display) => {
+            const type = display ? 'mathBlock' : 'mathInline'
+            if (mathEdit.pos == null) editor.chain().focus().insertMath(latex, display).run()
+            else {
+              const pos = mathEdit.pos
+              const node = editor.state.doc.nodeAt(pos)
+              if (node && node.type.name === type) editor.chain().focus().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, { latex }); return true }).run()
+              else if (node) editor.chain().focus().insertContentAt({ from: pos, to: pos + node.nodeSize }, { type, attrs: { latex } }).run()
+            }
+            setMathEdit(null)
+          }}
+        />
+      )}
       {palette && <CommandPalette editor={editor} app={actions} onClose={() => setPalette(false)} />}
       {linkOpen !== null && (
         <LinkDialog
@@ -670,7 +710,7 @@ function ExportMenu({ onExport }: { onExport: (f: ExportFormat) => void }) {
     return () => window.removeEventListener('mousedown', close)
   }, [open])
   const items: [ExportFormat, string][] = [
-    ['pdf', 'PDF'], ['docx', 'Word (.docx)'], ['odt', 'OpenDocument (.odt)'], ['rtf', 'Rich Text (.rtf)'], ['html', 'Web page (.html)'], ['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['folio', 'Folio document (.folio)'],
+    ['pdf', 'PDF'], ['docx', 'Word (.docx)'], ['odt', 'OpenDocument (.odt)'], ['rtf', 'Rich Text (.rtf)'], ['epub', 'E-book (.epub)'], ['html', 'Web page (.html)'], ['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['folio', 'Folio document (.folio)'],
   ]
   return (
     <div className="menu-wrap">

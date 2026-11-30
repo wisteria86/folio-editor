@@ -8,6 +8,9 @@ import type { JSONContent } from '@tiptap/react'
 import { pageDims, type HeaderFooter, type PageSetup } from './page'
 import { headingsOf, type Comments } from './formatting'
 import { CommentRangeEnd, CommentRangeStart, CommentReference } from 'docx'
+import JSZip from 'jszip'
+import { mml2omml } from 'mathml2omml'
+import { latexToMathml } from './math'
 
 const CM_TO_TWIPS = 567
 
@@ -84,6 +87,12 @@ class Writer {
   }
   images = new Map<string, ImageInfo | null>()
   listInstance = 0
+  /** Equations, written as placeholders and swapped for OMML after packing. */
+  math: { latex: string; display: boolean }[] = []
+  mathRun(latex: string, display: boolean) {
+    this.math.push({ latex, display })
+    return new TextRun(`\u27E6M${this.math.length - 1}\u27E7`)
+  }
 
   private totals = new Map<string, number>()
   countFor(id: string) {
@@ -113,6 +122,7 @@ class Writer {
     const out: ParagraphChild[] = []
     for (const n of nodes) {
       if (n.type === 'hardBreak') { out.push(new TextRun({ break: 1 })); continue }
+      if (n.type === 'mathInline') { out.push(this.mathRun(n.attrs?.latex || '', false)); continue }
       if (n.type === 'footnote') {
         out.push(new FootnoteReferenceRun({ children: [new Paragraph({ children: [new TextRun(n.attrs?.text || '')] })] }))
         continue
@@ -282,6 +292,7 @@ class Writer {
       case 'horizontalRule':
         return [new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'BBBBBB', space: 1 } } })]
       case 'pageBreak': return [new Paragraph({ children: [new PageBreak()] })]
+      case 'mathBlock': return [new Paragraph({ alignment: AlignmentType.CENTER, children: [this.mathRun(n.attrs?.latex || '', true)] })]
       case 'image': return [this.image(n)]
       case 'table': return [this.table(n)]
       default:
@@ -379,5 +390,28 @@ export async function exportDocx(doc: JSONContent, page: PageSetup, title: strin
       children: children.length ? children : [new Paragraph({})],
     }],
   })
-  return Packer.toBase64String(file)
+  const packed = await Packer.toBase64String(file)
+  return w.math.length ? injectMath(packed, w.math) : packed
+}
+
+const M_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math'
+
+/** Replace each equation placeholder run with a real Word equation. */
+async function injectMath(base64: string, math: { latex: string; display: boolean }[]) {
+  const zip = await JSZip.loadAsync(base64, { base64: true })
+  let xml = await zip.file('word/document.xml')!.async('string')
+  xml = xml.replace(/<w:r>(?:(?!<w:r>)[\s\S])*?<w:t[^>]*>\u27E6M(\d+)\u27E7<\/w:t><\/w:r>/g, (whole, i) => {
+    const eq = math[+i]
+    if (!eq) return whole
+    try {
+      let omml = mml2omml(latexToMathml(eq.latex, eq.display))
+      omml = omml.replace(/<\?xml[^>]*>/, '')
+      if (!/xmlns:m=/.test(omml)) omml = omml.replace('<m:oMath', `<m:oMath xmlns:m="${M_NS}"`)
+      return eq.display ? `<m:oMathPara xmlns:m="${M_NS}">${omml}</m:oMathPara>` : omml
+    } catch {
+      return whole.replace(/\u27E6M\d+\u27E7/, eq.latex.replace(/&/g, '&amp;').replace(/</g, '&lt;'))
+    }
+  })
+  zip.file('word/document.xml', xml)
+  return zip.generateAsync({ type: 'base64', compression: 'DEFLATE' })
 }

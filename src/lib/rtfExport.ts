@@ -101,6 +101,7 @@ class RtfWriter {
         continue
       }
       if (n.type === 'image') { out += this.picture(n); continue }
+      if (n.type === 'mathInline') { out += `{\\f${this.font('Cambria Math')}\\i ${rtfText(n.attrs?.latex || '')}}`; continue }
       if (n.type !== 'text') continue
       const marks = n.marks || []
       const has = (t: string) => marks.find((m) => m.type === t)
@@ -282,6 +283,7 @@ class RtfWriter {
       case 'bulletList': case 'orderedList': case 'taskList': return this.list(n, 0, intbl)
       case 'horizontalRule': return `\\pard\\plain${intbl ? '\\intbl' : ''}\\brdrb\\brdrs\\brdrw10\\brsp20\\brdrcf${this.color('bbbbbb')}\\sa160\\par\n`
       case 'pageBreak': return '\\pard\\plain\\page\n'
+      case 'mathBlock': return `\\pard\\plain${intbl ? '\\intbl' : ''}\\qc\\sa160{\\f${this.font('Cambria Math')}\\i ${rtfText(n.attrs?.latex || '')}}\\par\n`
       case 'image': return `\\pard\\plain${intbl ? '\\intbl' : ''}${ALIGN[n.attrs?.align] || ''}\\sa160 ${this.picture(n)}\\par\n`
       case 'table': return this.table(n, intbl)
       case 'tableOfContents':

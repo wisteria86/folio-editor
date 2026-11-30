@@ -7,7 +7,7 @@ import type { AppActions } from '../lib/commands'
 /** One quiet row of the formatting people reach for most. Hide it from View → Toolbar. */
 export function Toolbar({ editor, app, painter, onPainter }: {
   editor: Editor
-  app: AppActions & { insertTable(): void; insertSymbol(): void }
+  app: AppActions
   painter: boolean
   onPainter: () => void
 }) {
@@ -97,6 +97,7 @@ export function Toolbar({ editor, app, painter, onPainter }: {
       <Btn title={`Insert link (${modKey}+L)`} onClick={app.insertLink}>🔗</Btn>
       <Btn title="Insert footnote" onClick={() => c().insertFootnote('').run()}>¹</Btn>
       <Btn title="Insert symbol" onClick={app.insertSymbol}>Ω</Btn>
+      <Btn title="Insert equation (Alt+=)" onClick={() => app.insertEquation(false)}>∑</Btn>
       <Btn title={`Page break (${modKey}+Enter)`} onClick={() => c().setPageBreak().run()}>⤓</Btn>
       <Sep />
       <Btn title={`Comment (${modKey}+Alt+M)`} onClick={app.addComment}>💬</Btn>

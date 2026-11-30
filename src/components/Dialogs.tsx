@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import katex from 'katex'
 import type { Editor } from '@tiptap/react'
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
@@ -92,5 +93,84 @@ function Group({ name, chars, onPick }: { name: string; chars: string[]; onPick:
         {chars.map((c) => <button key={c} className="symbol" onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(c)}>{c}</button>)}
       </div>
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Equation editor: LaTeX source with a live preview and one-click templates.
+
+const MATH_SNIPPETS: [string, string][] = [
+  ['\\frac{a}{b}', 'Fraction'], ['x^{2}', 'Power'], ['x_{i}', 'Subscript'], ['\\sqrt{x}', 'Square root'], ['\\sqrt[n]{x}', 'Root'],
+  ['\\sum_{i=1}^{n} x_i', 'Sum'], ['\\int_{a}^{b} f(x)\\,dx', 'Integral'], ['\\lim_{x \\to \\infty}', 'Limit'], ['\\prod_{i=1}^{n}', 'Product'],
+  ['\\left( x \\right)', 'Brackets'], ['\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}', 'Matrix'], ['\\vec{v}', 'Vector'], ['\\overline{x}', 'Bar'],
+  ['\\alpha', 'α'], ['\\beta', 'β'], ['\\pi', 'π'], ['\\theta', 'θ'], ['\\Delta', 'Δ'], ['\\infty', '∞'], ['\\pm', '±'], ['\\le', '≤'], ['\\ge', '≥'], ['\\ne', '≠'], ['\\approx', '≈'], ['\\times', '×'], ['\\cdot', '·'], ['\\to', '→'],
+]
+
+const MATH_EXAMPLES: [string, string][] = [
+  ['x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}', 'Quadratic formula'],
+  ['a^2 + b^2 = c^2', 'Pythagoras'],
+  ['E = mc^2', 'Mass–energy'],
+  ['e^{i\\pi} + 1 = 0', "Euler's identity"],
+]
+
+export function EquationDialog({ initial, display: initialDisplay, isNew, onSave, onRemove, onClose }: {
+  initial: string; display: boolean; isNew: boolean
+  onSave: (latex: string, display: boolean) => void; onRemove?: () => void; onClose: () => void
+}) {
+  const [latex, setLatex] = useState(initial)
+  const [display, setDisplay] = useState(initialDisplay)
+  const [error, setError] = useState<string | null>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  const area = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!preview.current) return
+    try {
+      katex.render(latex || '\\square', preview.current, { displayMode: true, throwOnError: true })
+      setError(null)
+    } catch (e) {
+      setError((e as Error).message.replace(/^KaTeX parse error: /, ''))
+    }
+  }, [latex])
+  useEffect(() => { area.current?.focus() }, [])
+  const insertSnippet = (s: string) => {
+    const el = area.current
+    if (!el) return setLatex((v) => v + s)
+    const { selectionStart: a, selectionEnd: b } = el
+    const next = latex.slice(0, a) + s + latex.slice(b)
+    setLatex(next)
+    requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = a + s.length })
+  }
+  const save = () => { if (latex.trim() && !error) onSave(latex.trim(), display) }
+  return (
+    <Modal title={isNew ? 'Insert equation' : 'Edit equation'} onClose={onClose} wide>
+      <div className="equation-preview" ref={preview} />
+      {error && <div className="equation-error">{error}</div>}
+      <textarea
+        ref={area}
+        className="equation-source"
+        value={latex}
+        spellCheck={false}
+        placeholder="Type LaTeX, for example \frac{1}{2} or x^2 + y^2 = r^2"
+        onChange={(e) => setLatex(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save() } }}
+      />
+      <div className="equation-snippets">
+        {MATH_SNIPPETS.map(([s, label]) => (
+          <button key={s} title={s} onClick={() => insertSnippet(s)}>{label}</button>
+        ))}
+      </div>
+      {!latex && (
+        <div className="equation-examples">
+          {MATH_EXAMPLES.map(([s, label]) => <button key={s} onClick={() => setLatex(s)}>{label}</button>)}
+        </div>
+      )}
+      <div className="dialog-actions">
+        <label className="check"><input type="checkbox" checked={display} onChange={(e) => setDisplay(e.target.checked)} /> On its own line</label>
+        <span className="spacer" />
+        {onRemove && <button onClick={onRemove}>Remove</button>}
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" disabled={!latex.trim() || !!error} onClick={save}>{isNew ? 'Insert' : 'Update'}</button>
+      </div>
+    </Modal>
   )
 }

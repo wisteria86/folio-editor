@@ -99,6 +99,14 @@ function turndown() {
     replacement: (content, n) => `- [${(n as HTMLElement).getAttribute('data-checked') === 'true' ? 'x' : ' '}] ${content.replace(/^\s+|\s+$/g, '').replace(/\n+/g, ' ')}\n`,
   })
   td.addRule('mark', { filter: ['mark'], replacement: (c) => `==${c}==` })
+  td.addRule('mathBlock', {
+    filter: (n) => n.nodeName === 'DIV' && (n as HTMLElement).hasAttribute('data-latex'),
+    replacement: (_c, n) => `\n\n$$\n${(n as HTMLElement).getAttribute('data-latex')}\n$$\n\n`,
+  })
+  td.addRule('mathInline', {
+    filter: (n) => n.nodeName === 'SPAN' && (n as HTMLElement).hasAttribute('data-latex'),
+    replacement: (_c, n) => `$${(n as HTMLElement).getAttribute('data-latex')}$`,
+  })
   // GitHub-style tables
   td.addRule('tableCell', {
     filter: ['th', 'td'],
@@ -139,7 +147,14 @@ export function toPlainText(text: string): string {
 
 /** Minimal Markdown → HTML for opening .md files (headings, lists, emphasis, links, code, quotes, tables, rules). */
 export function markdownToHtml(md: string): string {
-  const inline = (s: string) => esc(s)
+  const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+  const inline = (raw: string) => {
+    // Keep $maths$ away from the emphasis rules, then put it back as equations.
+    const math: string[] = []
+    const s = raw.replace(/\$(?=\S)([^$\n]+?)(?<=\S)\$(?!\d)/g, (_m, tex) => `\u0000${math.push(tex) - 1}\u0000`)
+    return inlineText(s).replace(/\u0000(\d+)\u0000/g, (_m, i) => `<span data-latex="${attr(math[+i])}"></span>`)
+  }
+  const inlineText = (s: string) => esc(s)
     .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
     .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -152,6 +167,16 @@ export function markdownToHtml(md: string): string {
   let i = 0
   while (i < lines.length) {
     const line = lines[i]
+    if (/^\$\$/.test(line.trim())) {
+      const one = /^\$\$(.+)\$\$$/.exec(line.trim())
+      if (one) { html += `<div data-latex="${attr(one[1].trim())}"></div>`; i++; continue }
+      const tex: string[] = []
+      i++
+      while (i < lines.length && !/^\$\$/.test(lines[i].trim())) tex.push(lines[i++])
+      i++
+      html += `<div data-latex="${attr(tex.join('\n').trim())}"></div>`
+      continue
+    }
     if (/^```/.test(line)) {
       const code: string[] = []
       i++

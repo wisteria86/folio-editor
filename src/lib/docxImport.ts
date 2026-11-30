@@ -4,6 +4,7 @@
 // Anything it can't show is listed in `warnings` so the user sees what changed.
 
 import JSZip from 'jszip'
+import { ommlToLatex } from './math'
 import type { PageSetup } from './page'
 import type { Comments } from './formatting'
 
@@ -245,6 +246,12 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
         if (text) out += wrapComments(ctx, open + text + close)
         break
       }
+      case 'oMath':
+        out += wrapComments(ctx, `<span data-latex="${esc(ommlToLatex(el))}"></span>`)
+        break
+      case 'oMathPara':
+        for (const m of kids(el).filter((k) => k.localName === 'oMath')) out += `<div data-latex="${esc(ommlToLatex(m))}"></div>`
+        break
       case 'commentRangeStart': {
         const id = attr(el, 'id')!
         if (ctx.comments[`w${id}`] && !ctx.replyOf.has(id)) ctx.openComments.push(`w${id}`)
@@ -477,7 +484,8 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
   const doc = parseXml(docXml).documentElement
   const bodyEl = kid(doc, 'body')
   if (!bodyEl) throw new Error('The document body is empty.')
-  const html = await body(ctx, bodyEl)
+  // A paragraph holding only a display equation becomes an equation block.
+  const html = (await body(ctx, bodyEl)).replace(/<p[^>]*>\s*((?:<div data-latex="[^"]*"><\/div>)+)\s*<\/p>/g, '$1')
 
   // Page setup from the last section.
   const page: Partial<PageSetup> = {}

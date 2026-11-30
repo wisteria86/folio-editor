@@ -4,6 +4,7 @@ import type { JSONContent } from '@tiptap/react'
 import { pageDims, type HeaderFooter, type PageSetup } from './page'
 import { headingsOf, type Comments } from './formatting'
 import { loadImage } from './docxExport'
+import { latexToMathml } from './math'
 import { BULLETS, NUMBER_CYCLE, firstFont, hex6, sizePt, tableGrid } from './exportUtil'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -52,6 +53,7 @@ class OdtWriter {
   autoStyles: string[] = []
   private styleKeys = new Map<string, string>()
   pictures: { path: string; data: Uint8Array; mime: string }[] = []
+  formulas: { dir: string; xml: string }[] = []
   private images = new Map<string, Awaited<ReturnType<typeof loadImage>>>()
   private notes = 0
   private tables = 0
@@ -119,6 +121,7 @@ class OdtWriter {
         continue
       }
       if (n.type === 'image') { out += this.imageFrame(n); continue }
+      if (n.type === 'mathInline') { out += this.formula(n.attrs?.latex || '', false); continue }
       if (n.type !== 'text') continue
       const marks = n.marks || []
       const has = (t: string) => marks.find((m) => m.type === t)
@@ -166,6 +169,20 @@ class OdtWriter {
     let out = note(t, `office:name="${esc(id)}"${t.resolved ? ' loext:resolved="true"' : ''}`)
     t.replies.forEach((r, i) => { out += note(r, `office:name="${esc(id)}-r${i}" loext:parent-name="${esc(id)}"`) })
     return out
+  }
+
+  /** An embedded LibreOffice Math object holding the equation as MathML. */
+  formula(latex: string, display: boolean) {
+    const dir = `Object ${this.formulas.length + 1}`
+    let mathml = latexToMathml(latex, display)
+    if (!/^<math[^>]*\sdisplay=/.test(mathml)) mathml = mathml.replace('<math', `<math display="${display ? 'block' : 'inline'}"`)
+    this.formulas.push({ dir, xml: `<?xml version="1.0" encoding="UTF-8"?>\n${mathml}` })
+    // A rough size; LibreOffice re-measures the formula when it opens the file.
+    const w = Math.max(0.6, Math.min(16, latex.length * 0.18))
+    const h = /\\frac|\\sum|\\int|\\begin|\\sqrt/.test(latex) ? 1.1 : 0.55
+    const style = this.style('graphic', 'fr', '<style:graphic-properties style:vertical-pos="middle" style:vertical-rel="text" fo:margin-left="0.05cm" fo:margin-right="0.05cm" draw:ole-draw-aspect="1"/>')
+    return `<draw:frame draw:style-name="${style}" draw:name="Formula${this.formulas.length}" text:anchor-type="as-char" svg:width="${w.toFixed(2)}cm" svg:height="${h}cm" draw:z-index="0">`
+      + `<draw:object xlink:href="./${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><svg:title>${esc(latex)}</svg:title></draw:frame>`
   }
 
   imageFrame(n: JSONContent) {
@@ -289,6 +306,7 @@ class OdtWriter {
       case 'pageBreak':
         return `<text:p text:style-name="${this.style('paragraph', 'P', '<style:paragraph-properties fo:break-before="page"/>', 'style:parent-style-name="Standard"')}"/>`
       case 'image': return this.p({ type: 'paragraph', attrs: { textAlign: n.attrs?.align }, content: [n] })
+      case 'mathBlock': return `<text:p text:style-name="${this.paraStyle({ type: 'paragraph', attrs: { textAlign: 'center' } }, 'Standard')}">${this.formula(n.attrs?.latex || '', true)}</text:p>`
       case 'table': return this.table(n)
       case 'tableOfContents': {
         const items = headingsOf(this.doc)
@@ -377,6 +395,7 @@ export async function exportOdt(doc: JSONContent, page: PageSetup, title: string
 <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
 <manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>
 ${w.pictures.map((p) => `<manifest:file-entry manifest:full-path="${p.path}" manifest:media-type="${p.mime}"/>`).join('\n')}
+${w.formulas.map((f) => `<manifest:file-entry manifest:full-path="${f.dir}/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.formula"/><manifest:file-entry manifest:full-path="${f.dir}/content.xml" manifest:media-type="text/xml"/>`).join('\n')}
 </manifest:manifest>`
   const zip = new JSZip()
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' })
@@ -385,5 +404,6 @@ ${w.pictures.map((p) => `<manifest:file-entry manifest:full-path="${p.path}" man
   zip.file('meta.xml', meta)
   zip.file('META-INF/manifest.xml', manifest)
   for (const p of w.pictures) zip.file(p.path, p.data)
+  for (const f of w.formulas) zip.file(`${f.dir}/content.xml`, f.xml)
   return zip.generateAsync({ type: 'base64', mimeType: 'application/vnd.oasis.opendocument.text', compression: 'DEFLATE' })
 }

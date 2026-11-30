@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/react'
 import { modKey } from './platform'
 
-export type ExportFormat = 'pdf' | 'docx' | 'odt' | 'rtf' | 'html' | 'md' | 'txt' | 'folio'
+export type ExportFormat = 'pdf' | 'docx' | 'odt' | 'rtf' | 'epub' | 'html' | 'md' | 'txt' | 'folio'
 
 export interface AppActions {
   newDoc(): void
@@ -20,6 +20,7 @@ export interface AppActions {
   pageSetup(): void
   insertTable(): void
   insertSymbol(): void
+  insertEquation(display?: boolean): void
   toggleToolbar(): void
   addPageNumbers(): void
   formatPainter(): void
@@ -61,6 +62,8 @@ export const COMMANDS: Command[] = [
   { id: 'task', title: 'Checklist', group: 'Blocks', keywords: 'todo task checkbox', shortcut: k('Mod+Shift+9'), slash: true, run: (e) => e.chain().focus().toggleTaskList().run() },
   { id: 'footnote', title: 'Footnote', group: 'Insert', keywords: 'note reference citation', shortcut: k('Mod+Alt+F'), slash: true, run: (e) => e.chain().focus().insertFootnote('').run() },
   { id: 'toc', title: 'Table of contents', group: 'Insert', keywords: 'toc contents index headings', slash: true, run: (e) => e.chain().focus().insertTableOfContents().run() },
+  { id: 'equation', title: 'Equation', group: 'Insert', keywords: 'math formula latex fraction', shortcut: 'Alt+=', slash: true, run: (_e, a) => a.insertEquation(false) },
+  { id: 'equation-block', title: 'Equation on its own line', group: 'Insert', keywords: 'math formula latex display block', slash: true, run: (_e, a) => a.insertEquation(true) },
   { id: 'symbol', title: 'Symbol…', group: 'Insert', keywords: 'special character copyright degree euro arrow', slash: true, run: (_e, a) => a.insertSymbol() },
   { id: 'page-numbers', title: 'Page numbers', group: 'Insert', keywords: 'footer header numbering', slash: true, run: (_e, a) => a.addPageNumbers() },
   { id: 'image', title: 'Image…', group: 'Insert', keywords: 'picture photo', slash: true, run: (_e, a) => a.insertImage() },
@@ -134,6 +137,7 @@ export const COMMANDS: Command[] = [
   { id: 'export-pdf', title: 'Export as PDF', group: 'File', keywords: 'pdf print', run: (_e, a) => a.exportAs('pdf') },
   { id: 'export-docx', title: 'Export as Word (.docx)', group: 'File', keywords: 'word microsoft', run: (_e, a) => a.exportAs('docx') },
   { id: 'export-odt', title: 'Export as OpenDocument (.odt)', group: 'File', keywords: 'libreoffice openoffice google docs', run: (_e, a) => a.exportAs('odt') },
+  { id: 'export-epub', title: 'Export as e-book (.epub)', group: 'File', keywords: 'kindle kobo ebook reader', run: (_e, a) => a.exportAs('epub') },
   { id: 'export-rtf', title: 'Export as Rich Text (.rtf)', group: 'File', keywords: 'wordpad textedit', run: (_e, a) => a.exportAs('rtf') },
   { id: 'export-html', title: 'Export as web page (.html)', group: 'File', keywords: 'html web', run: (_e, a) => a.exportAs('html') },
   { id: 'export-md', title: 'Export as Markdown (.md)', group: 'File', keywords: 'markdown md', run: (_e, a) => a.exportAs('md') },

@@ -3,6 +3,7 @@ import JSZip from 'jszip'
 import type { PageSetup, HeaderFooter } from './page'
 import type { Comments } from './formatting'
 import { bytesToBase64 } from './exportUtil'
+import { mathmlToLatex } from './math'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -22,6 +23,7 @@ interface Ctx {
   styles: Map<string, StyleInfo>
   lists: Map<string, ListLevel[]>
   images: Map<string, string>
+  formulas: Map<string, string>
   comments: Comments
   open: string[]
   /** unnamed annotations: they close at the end of their paragraph */
@@ -202,6 +204,14 @@ function wrapComments(ctx: Ctx, html: string) {
 }
 
 function frame(ctx: Ctx, f: Element) {
+  const obj = Array.from(f.getElementsByTagName('*')).find((c) => c.localName === 'object')
+  if (obj) {
+    const dir = (attr(obj, 'href') || '').replace(/^\.\//, '').replace(/\/$/, '')
+    const latex = ctx.formulas.get(dir)
+    if (latex != null) return `<span data-latex="${esc(latex)}"></span>`
+    ctx.warn.add('Some embedded objects (charts, spreadsheets) were left out.')
+    return ''
+  }
   const img = Array.from(f.getElementsByTagName('*')).find((c) => c.localName === 'image')
   const href = img && attr(img, 'href')
   const src = href && ctx.images.get(href.replace(/^\.\//, ''))
@@ -218,6 +228,7 @@ function para(ctx: Ctx, el: Element): string {
   // A paragraph holding only an image becomes an image block.
   const content = inline(ctx, el, style)
   if (ctx.point.length) { ctx.open = ctx.open.filter((x) => !ctx.point.includes(x)); ctx.point = [] }
+  if (/^<span data-latex="[^"]*"><\/span>$/.test(content.trim())) return pre + content.trim().replace(/^<span/, '<div').replace(/<\/span>$/, '</div>')
   if (/^<img [^>]*>$/.test(content.trim())) {
     const align = prop(ctx, style, 'para', 'text-align')
     return pre + content.replace('<img ', `<img data-align="${align === 'center' ? 'center' : align === 'end' || align === 'right' ? 'right' : 'left'}" `)
@@ -334,7 +345,7 @@ export async function importOdt(bytes: Uint8Array) {
   const parser = new DOMParser()
   const content = parser.parseFromString(contentXml, 'application/xml').documentElement
   const styles = stylesXml ? parser.parseFromString(stylesXml, 'application/xml').documentElement : null
-  const ctx: Ctx = { zip, styles: new Map(), lists: new Map(), images: new Map(), comments: {}, open: [], point: [], warn: new Set() }
+  const ctx: Ctx = { zip, styles: new Map(), lists: new Map(), images: new Map(), formulas: new Map(), comments: {}, open: [], point: [], warn: new Set() }
   const findAll = (root: Element | null, name: string) => (root ? Array.from(root.getElementsByTagName('*')).filter((e) => e.localName === name) : [])
   readStyles(styles, ctx.styles, ctx.lists)
   for (const auto of findAll(content, 'automatic-styles')) readStyles(auto, ctx.styles, ctx.lists)
@@ -345,6 +356,14 @@ export async function importOdt(bytes: Uint8Array) {
     const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'svg' ? 'image/svg+xml' : `image/${ext}`
     if (!/^(png|jpe?g|gif|bmp|webp|svg)$/.test(ext)) continue
     ctx.images.set(path, `data:${mime};base64,${bytesToBase64(await zip.file(path)!.async('uint8array'))}`)
+  }
+
+  for (const path of Object.keys(zip.files)) {
+    const m = /^(.+)\/content\.xml$/.exec(path)
+    if (!m) continue
+    const xml = await zip.file(path)!.async('string')
+    const root = parser.parseFromString(xml, 'application/xml').documentElement
+    if (root.localName === 'math') ctx.formulas.set(m[1], mathmlToLatex(root))
   }
 
   const text = findAll(content, 'text')[0] || findAll(content, 'body')[0]
