@@ -18,6 +18,11 @@ export interface AppActions {
   insertImage(): void
   insertLink(): void
   pageSetup(): void
+  insertTable(): void
+  insertSymbol(): void
+  toggleToolbar(): void
+  addPageNumbers(): void
+  formatPainter(): void
 }
 
 export interface Command {
@@ -49,7 +54,12 @@ export const COMMANDS: Command[] = [
   { id: 'code', title: 'Code block', group: 'Blocks', keywords: 'pre monospace', slash: true, run: (e) => e.chain().focus().toggleCodeBlock().run() },
 
   // Insert
-  { id: 'table', title: 'Table', group: 'Insert', keywords: 'grid rows columns', slash: true, run: (e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+  { id: 'table', title: 'Table…', group: 'Insert', keywords: 'grid rows columns', slash: true, run: (_e, a) => a.insertTable() },
+  { id: 'task', title: 'Checklist', group: 'Blocks', keywords: 'todo task checkbox', shortcut: k('Mod+Shift+9'), slash: true, run: (e) => e.chain().focus().toggleTaskList().run() },
+  { id: 'footnote', title: 'Footnote', group: 'Insert', keywords: 'note reference citation', shortcut: k('Mod+Alt+F'), slash: true, run: (e) => e.chain().focus().insertFootnote('').run() },
+  { id: 'toc', title: 'Table of contents', group: 'Insert', keywords: 'toc contents index headings', slash: true, run: (e) => e.chain().focus().insertTableOfContents().run() },
+  { id: 'symbol', title: 'Symbol…', group: 'Insert', keywords: 'special character copyright degree euro arrow', slash: true, run: (_e, a) => a.insertSymbol() },
+  { id: 'page-numbers', title: 'Page numbers', group: 'Insert', keywords: 'footer header numbering', slash: true, run: (_e, a) => a.addPageNumbers() },
   { id: 'image', title: 'Image…', group: 'Insert', keywords: 'picture photo', slash: true, run: (_e, a) => a.insertImage() },
   { id: 'link', title: 'Link…', group: 'Insert', keywords: 'url hyperlink', shortcut: k('Mod+L'), run: (_e, a) => a.insertLink() },
   { id: 'pagebreak', title: 'Page break', group: 'Insert', keywords: 'new page', shortcut: k('Mod+Enter'), slash: true, run: (e) => e.chain().focus().setPageBreak().run() },
@@ -69,9 +79,22 @@ export const COMMANDS: Command[] = [
   { id: 'center', title: 'Align center', group: 'Format', shortcut: k('Mod+Shift+E'), run: (e) => e.chain().focus().setTextAlign('center').run() },
   { id: 'right', title: 'Align right', group: 'Format', shortcut: k('Mod+Shift+R'), run: (e) => e.chain().focus().setTextAlign('right').run() },
   { id: 'justify', title: 'Justify', group: 'Format', shortcut: k('Mod+Shift+J'), run: (e) => e.chain().focus().setTextAlign('justify').run() },
-  { id: 'lh1', title: 'Line spacing: single', group: 'Format', keywords: 'line height', run: (e) => e.chain().focus().selectAll().setLineHeight('1.15').run() },
-  { id: 'lh15', title: 'Line spacing: 1.5', group: 'Format', keywords: 'line height', run: (e) => e.chain().focus().selectAll().setLineHeight('1.5').run() },
-  { id: 'lh2', title: 'Line spacing: double', group: 'Format', keywords: 'line height', run: (e) => e.chain().focus().selectAll().setLineHeight('2').run() },
+  { id: 'lh1', title: 'Line spacing: single', group: 'Format', keywords: 'line height', run: (e) => e.chain().focus().setParagraphFormat({ lineHeight: '1.15' }).run() },
+  { id: 'lh15', title: 'Line spacing: 1.5', group: 'Format', keywords: 'line height', run: (e) => e.chain().focus().setParagraphFormat({ lineHeight: '1.5' }).run() },
+  { id: 'lh2', title: 'Line spacing: double', group: 'Format', keywords: 'line height', run: (e) => e.chain().focus().setParagraphFormat({ lineHeight: '2' }).run() },
+  { id: 'indent', title: 'Increase indent', group: 'Format', keywords: 'tab right', shortcut: k('Mod+M'), run: (e) => e.chain().focus().indentParagraph().run() },
+  { id: 'outdent', title: 'Decrease indent', group: 'Format', keywords: 'left', shortcut: k('Mod+Shift+M'), run: (e) => e.chain().focus().outdentParagraph().run() },
+  { id: 'first-line', title: 'First-line indent', group: 'Format', keywords: 'paragraph indent', run: (e) => e.chain().focus().setParagraphFormat({ firstLine: 1.27 }).run() },
+  { id: 'hanging', title: 'Hanging indent', group: 'Format', keywords: 'paragraph indent bibliography', run: (e) => e.chain().focus().setParagraphFormat({ firstLine: -1.27, indent: 1.27 }).run() },
+  { id: 'no-space', title: 'Remove space after paragraph', group: 'Format', keywords: 'spacing compact', run: (e) => e.chain().focus().setParagraphFormat({ spaceAfter: 0 }).run() },
+  { id: 'upper', title: 'UPPERCASE', group: 'Format', keywords: 'change case capitals', run: (e) => e.chain().focus().changeCase('upper').run() },
+  { id: 'lower', title: 'lowercase', group: 'Format', keywords: 'change case', run: (e) => e.chain().focus().changeCase('lower').run() },
+  { id: 'title-case', title: 'Capitalize Each Word', group: 'Format', keywords: 'change case title', run: (e) => e.chain().focus().changeCase('title').run() },
+  { id: 'sentence-case', title: 'Sentence case', group: 'Format', keywords: 'change case', run: (e) => e.chain().focus().changeCase('sentence').run() },
+  { id: 'painter', title: 'Format painter', group: 'Format', keywords: 'copy formatting', run: (_e, a) => a.formatPainter() },
+  { id: 'num-a', title: 'Numbering: a, b, c', group: 'Format', keywords: 'list letters', when: (e) => e.isActive('orderedList'), run: (e) => e.chain().focus().updateAttributes('orderedList', { type: 'a' }).run() },
+  { id: 'num-i', title: 'Numbering: i, ii, iii', group: 'Format', keywords: 'list roman', when: (e) => e.isActive('orderedList'), run: (e) => e.chain().focus().updateAttributes('orderedList', { type: 'i' }).run() },
+  { id: 'num-1', title: 'Numbering: 1, 2, 3', group: 'Format', keywords: 'list numbers', when: (e) => e.isActive('orderedList'), run: (e) => e.chain().focus().updateAttributes('orderedList', { type: null }).run() },
 
   // Table
   { id: 'row-after', title: 'Add row below', group: 'Table', when: inTable, run: (e) => e.chain().focus().addRowAfter().run() },
@@ -80,7 +103,12 @@ export const COMMANDS: Command[] = [
   { id: 'col-before', title: 'Add column left', group: 'Table', when: inTable, run: (e) => e.chain().focus().addColumnBefore().run() },
   { id: 'row-del', title: 'Delete row', group: 'Table', when: inTable, run: (e) => e.chain().focus().deleteRow().run() },
   { id: 'col-del', title: 'Delete column', group: 'Table', when: inTable, run: (e) => e.chain().focus().deleteColumn().run() },
-  { id: 'merge', title: 'Merge or split cells', group: 'Table', when: inTable, run: (e) => e.chain().focus().mergeOrSplit().run() },
+  { id: 'merge', title: 'Merge cells', group: 'Table', when: inTable, run: (e) => e.chain().focus().mergeCells().run() },
+  { id: 'split', title: 'Split cell', group: 'Table', when: inTable, run: (e) => e.chain().focus().splitCell().run() },
+  { id: 'header-col', title: 'Toggle header column', group: 'Table', when: inTable, run: (e) => e.chain().focus().toggleHeaderColumn().run() },
+  { id: 'borders-none', title: 'Table borders: none', group: 'Table', when: inTable, run: (e) => e.chain().focus().updateAttributes('table', { borders: 'none' }).run() },
+  { id: 'borders-all', title: 'Table borders: all', group: 'Table', when: inTable, run: (e) => e.chain().focus().updateAttributes('table', { borders: 'all' }).run() },
+  { id: 'cell-shade', title: 'Shade cell grey', group: 'Table', keywords: 'background fill colour', when: inTable, run: (e) => e.chain().focus().setCellAttribute2('background', '#f2f2f2').run() },
   { id: 'header-row', title: 'Toggle header row', group: 'Table', when: inTable, run: (e) => e.chain().focus().toggleHeaderRow().run() },
   { id: 'table-del', title: 'Delete table', group: 'Table', when: inTable, run: (e) => e.chain().focus().deleteTable().run() },
 
@@ -108,6 +136,7 @@ export const COMMANDS: Command[] = [
   { id: 'focus', title: 'Focus mode', group: 'View', keywords: 'distraction free zen', shortcut: k('Mod+Shift+F'), run: (_e, a) => a.toggleFocus() },
   { id: 'theme', title: 'Toggle dark theme', group: 'View', keywords: 'dark light night', run: (_e, a) => a.toggleTheme() },
   { id: 'outline', title: 'Show or hide outline', group: 'View', keywords: 'navigation headings sidebar', shortcut: k('Mod+Shift+O'), run: (_e, a) => a.toggleOutline() },
+  { id: 'toolbar', title: 'Show or hide toolbar', group: 'View', keywords: 'ribbon formatting bar', shortcut: k('Mod+Shift+T'), run: (_e, a) => a.toggleToolbar() },
   { id: 'inspector', title: 'Show or hide styles panel', group: 'View', keywords: 'sidebar inspector', shortcut: k('Mod+Shift+I'), run: (_e, a) => a.toggleInspector() },
 ]
 

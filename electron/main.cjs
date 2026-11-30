@@ -86,6 +86,7 @@ function buildMenu() {
       submenu: [
         { label: 'Command palette', accelerator: 'CmdOrCtrl+K', click: cmd('palette') },
         { label: 'Focus mode', accelerator: 'CmdOrCtrl+Shift+F', click: cmd('focus') },
+        { label: 'Toolbar', click: cmd('toolbar') },
         { label: 'Toggle dark theme', click: cmd('theme') },
         { type: 'separator' },
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' },

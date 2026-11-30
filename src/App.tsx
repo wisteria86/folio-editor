@@ -3,10 +3,10 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import { buildExtensions } from './lib/extensions'
 import { COMMANDS, type AppActions, type ExportFormat } from './lib/commands'
 import { platform, desktop, base64ToBytes, modKey, type OpenedFile } from './lib/platform'
-import { DEFAULT_PAGE, MM_TO_PX, pageDims, type PageSetup } from './lib/page'
+import { DEFAULT_PAGE, MM_TO_PX, fillTokens, normalizePage, pageDims, tokensToCssContent, type PageSetup } from './lib/page'
 import { importDocx } from './lib/docxImport'
 import { exportDocx } from './lib/docxExport'
-import { cleanHtml, fromFolio, markdownToHtml, textToHtml, toFolio, toHtmlPage, toMarkdown, toPlainText } from './lib/formats'
+import { cleanHtml, expandForExport, fromFolio, markdownToHtml, textToHtml, toFolio, toHtmlPage, toMarkdown, toPlainText } from './lib/formats'
 import { WELCOME_HTML } from './lib/welcome'
 import { CommandPalette } from './components/CommandPalette'
 import { SlashMenu, type SlashHandle, type SlashState } from './components/SlashMenu'
@@ -14,6 +14,10 @@ import { BubbleToolbar } from './components/BubbleToolbar'
 import { Outline } from './components/Outline'
 import { Inspector } from './components/Inspector'
 import { FindBar } from './components/FindBar'
+import { Toolbar } from './components/Toolbar'
+import { TableDialog, SymbolDialog } from './components/Dialogs'
+import { Footnotes } from './components/Footnotes'
+import type { Mark } from '@tiptap/pm/model'
 
 interface DocMeta { name: string; path: string | null; format: 'folio' | 'docx' | null }
 interface Toast { id: number; text: string; kind?: 'error' | 'ok' }
@@ -25,7 +29,9 @@ export default function App() {
   const [meta, setMeta] = useState<DocMeta>({ name: 'Untitled', path: null, format: null })
   const [dirty, setDirty] = useState(false)
   const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE)
-  const [zoom, setZoom] = useState(1)
+  const [zoomSetting, setZoom] = useState<number | 'fit'>('fit')
+  const [canvasW, setCanvasW] = useState(0)
+  const canvasRef = useRef<HTMLElement>(null)
   const [focus, setFocus] = useState(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => (localStorage.getItem('folio-theme') as 'dark') || 'light')
   const [showOutline, setShowOutline] = useState(true)
@@ -39,6 +45,12 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [pasteKeeps, setPasteKeeps] = useState(false)
   const [pageCount, setPageCount] = useState(1)
+  const [showToolbar, setShowToolbar] = useState(() => localStorage.getItem('folio-toolbar') !== 'off')
+  const [tableDialog, setTableDialog] = useState(false)
+  const [symbolDialog, setSymbolDialog] = useState(false)
+  const [painter, setPainter] = useState<{ marks: readonly Mark[]; para: Record<string, unknown> } | null>(null)
+  const [footnoteFocus, setFootnoteFocus] = useState<number | null>(null)
+  const footnoteClick = useRef<(pos: number) => void>(() => {})
   const slashRef = useRef<SlashHandle>(null)
   const slashOpen = useRef(false)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -58,6 +70,10 @@ export default function App() {
     editorProps: {
       attributes: { class: 'doc', spellcheck: 'true', 'aria-label': 'Document' },
       handleKeyDown: (_view, event) => (slashOpen.current && slashRef.current ? slashRef.current.onKey(event) : false),
+      handleClickOn: (_view, _pos, node, nodePos) => {
+        if (node.type.name === 'footnote') { footnoteClick.current(nodePos); return true }
+        return false
+      },
       handleDrop: (view, event) => {
         const files = Array.from(event.dataTransfer?.files || [])
         if (!files.length) return false
@@ -105,23 +121,63 @@ export default function App() {
   // ---- Page count (approximate: content height over usable page height) ----
   const dims = pageDims(page)
   const pagePx = { w: dims.w * MM_TO_PX, h: dims.h * MM_TO_PX, m: page.marginCm * 10 * MM_TO_PX }
+  // "Fit" shrinks the page to the window when the side panels leave too little room.
+  const zoom = zoomSetting === 'fit' ? (canvasW ? Math.min(1, Math.floor(((canvasW - 32) / pagePx.w) * 100) / 100) : 1) : zoomSetting
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setCanvasW(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [editor])
   useEffect(() => {
     const el = pageRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => {
+    const measure = () => {
       const breaks = el.querySelectorAll('.page-break').length
       setPageCount(Math.max(1, Math.ceil((el.scrollHeight - 1) / pagePx.h), breaks + 1))
-    })
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [pagePx.h])
+    editor?.on('update', measure)
+    measure()
+    return () => { ro.disconnect(); editor?.off('update', measure) }
+  }, [pagePx.h, editor])
 
   // ---- Print setup follows page setup ----
   useEffect(() => {
     let style = document.getElementById('print-page') as HTMLStyleElement | null
     if (!style) { style = document.createElement('style'); style.id = 'print-page'; document.head.appendChild(style) }
-    style.textContent = `@page { size: ${dims.w}mm ${dims.h}mm; margin: ${page.marginCm}cm; }`
-  }, [dims.w, dims.h, page.marginCm])
+    // Header and footer go in the page margin boxes, so print and PDF get real page numbers.
+    const box = (hf: PageSetup['header'], where: 'top' | 'bottom') => hf.text
+      ? `@${where}-${hf.align === 'center' ? 'center' : hf.align === 'right' ? 'right' : 'left'} { content: ${tokensToCssContent(hf.text, baseName(meta.name))}; font: 9pt Calibri, Carlito, sans-serif; color: #666; }`
+      : ''
+    style.textContent = `@page { size: ${dims.w}mm ${dims.h}mm; margin: ${page.marginCm}cm; ${box(page.header, 'top')} ${box(page.footer, 'bottom')} }` +
+      (page.differentFirst ? ' @page :first { @top-left { content: none } @top-center { content: none } @top-right { content: none } @bottom-left { content: none } @bottom-center { content: none } @bottom-right { content: none } }' : '')
+  }, [dims.w, dims.h, page.marginCm, page.header, page.footer, page.differentFirst, meta.name])
+
+  useEffect(() => { localStorage.setItem('folio-toolbar', showToolbar ? 'on' : 'off') }, [showToolbar])
+
+  footnoteClick.current = (pos) => setFootnoteFocus(pos)
+
+  // ---- Format painter: copy the formatting at the cursor, apply it to the next selection ----
+  useEffect(() => {
+    if (!painter || !editor) return
+    const apply = () => {
+      if (editor.state.selection.empty) return
+      let chain = editor.chain().focus().unsetAllMarks()
+      for (const m of painter.marks) chain = chain.setMark(m.type.name, m.attrs)
+      chain.setParagraphFormat(painter.para).run()
+      if (painter.para.textAlign) editor.commands.setTextAlign(painter.para.textAlign as string)
+      setPainter(null)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPainter(null) }
+    const dom = editor.view.dom
+    dom.addEventListener('mouseup', apply)
+    window.addEventListener('keydown', onKey)
+    dom.classList.add('painting')
+    return () => { dom.removeEventListener('mouseup', apply); window.removeEventListener('keydown', onKey); dom.classList.remove('painting') }
+  }, [painter, editor])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -143,7 +199,7 @@ export default function App() {
     editor.commands.setContent(content as string, { emitUpdate: false })
     loading.current = false
     editor.commands.focus('start')
-    setPage({ ...DEFAULT_PAGE, ...nextPage })
+    setPage(normalizePage(nextPage))
     setMeta(next)
     setDirty(false)
     setSlash(null)
@@ -198,7 +254,7 @@ export default function App() {
       let encoding: 'utf8' | 'base64' = 'utf8'
       if (format === 'docx') { data = await exportDocx(editor.getJSON(), page, name); encoding = 'base64' }
       else if (format === 'folio') data = toFolio(editor.getJSON(), page)
-      else if (format === 'html') data = toHtmlPage(editor.getHTML(), name, page)
+      else if (format === 'html') data = toHtmlPage(expandForExport(editor.getHTML()), name, page)
       else if (format === 'md') data = toMarkdown(editor.getHTML())
       else data = toPlainText(editor.getText({ blockSeparator: '\n\n' }))
       return await platform.save({ path: opts.path, format, data, encoding, suggestedName: `${name}.${format}`, saveAs: opts.saveAs })
@@ -248,6 +304,19 @@ export default function App() {
     },
     insertLink: () => setLinkOpen((editor?.getAttributes('link').href as string) || ''),
     pageSetup: () => { setShowInspector(true); toast('Page settings are in the panel on the right.') },
+    insertTable: () => setTableDialog(true),
+    insertSymbol: () => setSymbolDialog(true),
+    toggleToolbar: () => setShowToolbar((v) => !v),
+    addPageNumbers: () => { setPage((p) => ({ ...p, footer: { text: 'Page {page} of {pages}', align: 'center' } })); setDirty(true); toast('Page numbers added to the footer.', 'ok') },
+    formatPainter: () => {
+      if (!editor) return
+      const { $from } = editor.state.selection
+      const para = $from.parent.attrs as Record<string, unknown>
+      setPainter((p) => p ? null : {
+        marks: editor.state.storedMarks || $from.marks(),
+        para: { indent: para.indent, firstLine: para.firstLine, spaceBefore: para.spaceBefore, spaceAfter: para.spaceAfter, lineHeight: para.lineHeight, textAlign: para.textAlign },
+      })
+    },
   }), [confirmDiscard, loadContent, loadFile, save, exportAs, editor, toast])
 
   // ---- Keyboard shortcuts (desktop menus already own some of these) ----
@@ -267,6 +336,8 @@ export default function App() {
       else if (key === 'o' && e.shiftKey) run(actions.toggleOutline)
       else if (key === 'o') run(actions.open)
       else if (key === 'i' && e.shiftKey) run(actions.toggleInspector)
+      else if (key === 't' && e.shiftKey) run(actions.toggleToolbar)
+      else if (key === 'c' && e.shiftKey && e.altKey) run(actions.formatPainter)
       else if (key === 'n' && !e.shiftKey) run(actions.newDoc)
       else if (key === 'p') run(actions.print)
       else if (key === 'l' && !e.shiftKey) run(actions.insertLink)
@@ -287,6 +358,7 @@ export default function App() {
       if (id === 'palette') setPalette(true)
       else if (id === 'focus') actions.toggleFocus()
       else if (id === 'theme') actions.toggleTheme()
+      else if (id === 'toolbar') actions.toggleToolbar()
       else if (id.startsWith('export:')) actions.exportAs(id.slice(7) as ExportFormat)
       else if (id in actions) (actions as unknown as Record<string, () => void>)[id]()
     })
@@ -325,11 +397,14 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  const clearFootnoteFocus = useCallback(() => setFootnoteFocus(null), [])
+
   const stats = useEditorState({
     editor,
     selector: ({ editor: e }) => e ? { words: e.storage.characterCount.words() as number, chars: e.storage.characterCount.characters() as number } : { words: 0, chars: 0 },
   }) || { words: 0, chars: 0 }
 
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   if (!editor) return null
 
   const restore = () => {
@@ -362,6 +437,11 @@ export default function App() {
         </div>
       </header>
 
+      {showToolbar && !focus && (
+        <Toolbar editor={editor} app={actions} painter={!!painter} onPainter={actions.formatPainter} />
+      )}
+      {painter && <div className="banner painter">Format painter is on: select the text to format, or press Esc to cancel.</div>}
+
       {recovery && (
         <div className="banner">
           <span>Folio found unsaved work from {new Date(recovery.savedAt).toLocaleString()} (“{recovery.name}”).</span>
@@ -382,7 +462,7 @@ export default function App() {
 
       <div className="workspace">
         {showOutline && !focus && <Outline editor={editor} />}
-        <main className="canvas" onMouseDown={(e) => { if (e.target === e.currentTarget) editor.commands.focus('end') }}>
+        <main className="canvas" ref={canvasRef} onMouseDown={(e) => { if (e.target === e.currentTarget) editor.commands.focus('end') }}>
           <div
             className="page"
             ref={pageRef}
@@ -397,7 +477,22 @@ export default function App() {
             {Array.from({ length: pageCount - 1 }, (_, i) => (
               <div key={i} className="page-gap" style={{ top: pagePx.h * (i + 1) }}><span>Page {i + 2}</span></div>
             ))}
+            {Array.from({ length: pageCount }, (_, i) => (page.differentFirst && i === 0) ? null : (
+              <div key={`hf${i}`}>
+                {page.header.text && (
+                  <div className={`hf-preview header align-${page.header.align}`} style={{ top: pagePx.h * i + pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
+                    {fillTokens(page.header.text, i + 1, pageCount, baseName(meta.name))}
+                  </div>
+                )}
+                {page.footer.text && (
+                  <div className={`hf-preview footer align-${page.footer.align}`} style={{ top: pagePx.h * (i + 1) - pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
+                    {fillTokens(page.footer.text, i + 1, pageCount, baseName(meta.name))}
+                  </div>
+                )}
+              </div>
+            ))}
             <EditorContent editor={editor} />
+            <Footnotes editor={editor} focusPos={footnoteFocus} onFocused={clearFootnoteFocus} />
           </div>
         </main>
         {showInspector && !focus && (
@@ -413,14 +508,16 @@ export default function App() {
         <button onClick={actions.toggleFocus}>{focus ? 'Exit focus mode' : 'Focus mode'}</button>
         <button onClick={actions.toggleTheme}>{theme === 'dark' ? 'Light' : 'Dark'}</button>
         <span className="zoom">
-          <button onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(1)))} aria-label="Zoom out">−</button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button onClick={() => setZoom((z) => Math.min(2, +(z + 0.1).toFixed(1)))} aria-label="Zoom in">+</button>
+          <button onClick={() => setZoom(Math.max(0.5, +(zoom - 0.1).toFixed(1)))} aria-label="Zoom out">−</button>
+          <button className="zoom-value" title="Fit page to window" onClick={() => setZoom('fit')}>{zoomSetting === 'fit' ? 'Fit' : `${Math.round(zoom * 100)}%`}</button>
+          <button onClick={() => setZoom(Math.min(2, +(zoom + 0.1).toFixed(1)))} aria-label="Zoom in">+</button>
         </span>
       </footer>
 
       <BubbleToolbar editor={editor} onLink={actions.insertLink} />
       {slash && <SlashMenu ref={slashRef} editor={editor} app={actions} state={slash} onClose={() => setSlash(null)} />}
+      {tableDialog && <TableDialog editor={editor} onClose={() => setTableDialog(false)} />}
+      {symbolDialog && <SymbolDialog editor={editor} onClose={() => setSymbolDialog(false)} />}
       {palette && <CommandPalette editor={editor} app={actions} onClose={() => setPalette(false)} />}
       {linkOpen !== null && (
         <LinkDialog

@@ -1,11 +1,14 @@
 // Editor JSON → .docx, using the `docx` library.
 import {
-  AlignmentType, BorderStyle, Document, ExternalHyperlink, HeadingLevel, ImageRun, LevelFormat,
-  Packer, PageBreak, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, WidthType,
-  type ParagraphChild, type IParagraphOptions,
+  AlignmentType, BorderStyle, Document, ExternalHyperlink, FootnoteReferenceRun, Footer, Header, HeadingLevel,
+  ImageRun, LevelFormat, Packer, PageBreak, PageNumber, Paragraph, ShadingType, Table, TableCell, TableRow,
+  TextRun, VerticalAlign, WidthType, type ParagraphChild, type IParagraphOptions,
 } from 'docx'
 import type { JSONContent } from '@tiptap/react'
-import { pageDims, type PageSetup } from './page'
+import { pageDims, type HeaderFooter, type PageSetup } from './page'
+import { headingsOf } from './formatting'
+
+const CM_TO_TWIPS = 567
 
 type Marks = NonNullable<JSONContent['marks']>
 type Block = Paragraph | Table
@@ -62,6 +65,7 @@ async function loadImage(src: string, wantWidth?: number): Promise<ImageInfo | n
 }
 
 class Writer {
+  constructor(public doc: JSONContent) {}
   images = new Map<string, ImageInfo | null>()
   listInstance = 0
 
@@ -76,6 +80,10 @@ class Writer {
     const out: ParagraphChild[] = []
     for (const n of nodes) {
       if (n.type === 'hardBreak') { out.push(new TextRun({ break: 1 })); continue }
+      if (n.type === 'footnote') {
+        out.push(new FootnoteReferenceRun({ children: [new Paragraph({ children: [new TextRun(n.attrs?.text || '')] })] }))
+        continue
+      }
       if (n.type !== 'text') continue
       const marks: Marks = n.marks || []
       const has = (t: string) => marks.find((m) => m.type === t)
@@ -103,31 +111,54 @@ class Writer {
     return out
   }
 
-  para(n: JSONContent, extra: Partial<IParagraphOptions> = {}): Paragraph {
-    const align = n.attrs?.textAlign && ALIGN[n.attrs.textAlign]
-    return new Paragraph({ alignment: align || undefined, children: this.runs(n.content), ...extra })
+  para(n: JSONContent, extra: Partial<IParagraphOptions> = {}, prefix?: string): Paragraph {
+    const a = n.attrs || {}
+    const align = a.textAlign && ALIGN[a.textAlign]
+    const indent = a.indent || a.firstLine
+      ? {
+          left: a.indent ? Math.round(a.indent * CM_TO_TWIPS) : undefined,
+          firstLine: a.firstLine > 0 ? Math.round(a.firstLine * CM_TO_TWIPS) : undefined,
+          hanging: a.firstLine < 0 ? Math.round(-a.firstLine * CM_TO_TWIPS) : undefined,
+        }
+      : undefined
+    const spacing = a.spaceBefore != null || a.spaceAfter != null || a.lineHeight
+      ? {
+          before: a.spaceBefore != null ? Math.round(a.spaceBefore * 20) : undefined,
+          after: a.spaceAfter != null ? Math.round(a.spaceAfter * 20) : undefined,
+          line: a.lineHeight ? Math.round(parseFloat(a.lineHeight) * 240) : undefined,
+        }
+      : undefined
+    const children = this.runs(n.content)
+    if (prefix) children.unshift(new TextRun(prefix))
+    return new Paragraph({ alignment: align || undefined, indent, spacing, children, ...extra })
   }
 
   image(n: JSONContent): Paragraph {
     const info = this.images.get(n.attrs?.src)
     if (!info) return new Paragraph({ children: [new TextRun({ text: '[image]', italics: true })] })
+    let { w, h } = info
+    if (n.attrs?.width && n.attrs?.height) { w = Math.round(+n.attrs.width); h = Math.round(+n.attrs.height) }
+    else if (n.attrs?.width) { h = Math.round((h * +n.attrs.width) / w); w = Math.round(+n.attrs.width) }
     return new Paragraph({
-      children: [new ImageRun({ type: info.type, data: info.data, transformation: { width: info.w, height: info.h } })],
+      alignment: ALIGN[n.attrs?.align] || undefined,
+      children: [new ImageRun({ type: info.type, data: info.data, transformation: { width: w, height: h } })],
     })
   }
 
   list(n: JSONContent, level: number, instance: number): Block[] {
     const ordered = n.type === 'orderedList'
+    const task = n.type === 'taskList'
+    const ref = ordered ? `numbers-${NUMBER_TYPES[n.attrs?.type as string] ? n.attrs!.type : '1'}` : `bullets-${n.attrs?.bulletStyle || 'disc'}`
     const out: Block[] = []
     for (const item of n.content || []) {
       let first = true
       for (const child of item.content || []) {
-        if (child.type === 'bulletList' || child.type === 'orderedList') {
+        if (child.type === 'bulletList' || child.type === 'orderedList' || child.type === 'taskList') {
           out.push(...this.list(child, level + 1, child.type === 'orderedList' ? ++this.listInstance : 0))
         } else if (child.type === 'paragraph' && first) {
-          out.push(this.para(child, ordered
-            ? { numbering: { reference: 'numbers', level, instance } }
-            : { bullet: { level } }))
+          out.push(task
+            ? this.para(child, { indent: { left: 360 * (level + 1) } }, item.attrs?.checked ? '☑ ' : '☐ ')
+            : this.para(child, { numbering: { reference: ref, level, instance: ordered ? instance : 0 } }))
           first = false
         } else {
           out.push(...this.block(child).map((b) =>
@@ -144,14 +175,28 @@ class Writer {
       children: (row.content || []).map((cell) => new TableCell({
         columnSpan: (cell.attrs?.colspan ?? 1) > 1 ? cell.attrs!.colspan : undefined,
         rowSpan: (cell.attrs?.rowspan ?? 1) > 1 ? cell.attrs!.rowspan : undefined,
-        shading: cell.type === 'tableHeader' ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F2F2F2' } : undefined,
+        shading: hex(cell.attrs?.background)
+          ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(cell.attrs?.background)! }
+          : cell.type === 'tableHeader' ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F2F2F2' } : undefined,
+        verticalAlign: cell.attrs?.verticalAlign === 'middle' ? VerticalAlign.CENTER : cell.attrs?.verticalAlign === 'bottom' ? VerticalAlign.BOTTOM : undefined,
+        width: cell.attrs?.colwidth?.[0] ? { size: Math.round(cell.attrs.colwidth.reduce((a: number, b: number) => a + b, 0) * 15), type: WidthType.DXA } : undefined,
         children: (() => {
           const blocks = (cell.content || []).flatMap((c) => this.block(c))
           return blocks.length && !(blocks.at(-1) instanceof Table) ? blocks : [...blocks, new Paragraph({})]
         })(),
       })),
     }))
-    return new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } })
+    const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
+    const line = { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' }
+    const b = n.attrs?.borders
+    const borders = b === 'none'
+      ? { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none }
+      : b === 'outer'
+        ? { top: line, bottom: line, left: line, right: line, insideHorizontal: none, insideVertical: none }
+        : b === 'horizontal'
+          ? { top: line, bottom: line, left: none, right: none, insideHorizontal: line, insideVertical: none }
+          : undefined
+    return new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE }, borders })
   }
 
   block(n: JSONContent): Block[] {
@@ -176,6 +221,15 @@ class Writer {
       }
       case 'bulletList': return this.list(n, 0, 0)
       case 'orderedList': return this.list(n, 0, ++this.listInstance)
+      case 'taskList': return this.list(n, 0, 0)
+      case 'tableOfContents': {
+        const items = headingsOf(this.doc)
+        return [
+          new Paragraph({ children: [new TextRun({ text: 'Contents', bold: true, size: 28 })], spacing: { after: 120 } }),
+          ...items.map((h) => new Paragraph({ indent: { left: (h.level - 1) * 360 }, spacing: { after: 40 }, children: [new TextRun(h.text)] })),
+          new Paragraph({}),
+        ]
+      }
       case 'horizontalRule':
         return [new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'BBBBBB', space: 1 } } })]
       case 'pageBreak': return [new Paragraph({ children: [new PageBreak()] })]
@@ -187,19 +241,44 @@ class Writer {
   }
 }
 
-const bulletLevels = Array.from({ length: 9 }, (_, level) => ({
-  level, format: LevelFormat.BULLET, text: ['•', '◦', '▪'][level % 3], alignment: AlignmentType.LEFT,
+const BULLET_CHARS: Record<string, string[]> = { disc: ['•', '◦', '▪'], circle: ['◦', '▪', '•'], square: ['▪', '•', '◦'] }
+const bulletLevels = (style: string) => Array.from({ length: 9 }, (_, level) => ({
+  level, format: LevelFormat.BULLET, text: BULLET_CHARS[style][level % 3], alignment: AlignmentType.LEFT,
   style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
 }))
-const numberLevels = Array.from({ length: 9 }, (_, level) => ({
+const NUMBER_TYPES: Record<string, (typeof LevelFormat)[keyof typeof LevelFormat]> = {
+  '1': LevelFormat.DECIMAL, a: LevelFormat.LOWER_LETTER, A: LevelFormat.UPPER_LETTER, i: LevelFormat.LOWER_ROMAN, I: LevelFormat.UPPER_ROMAN,
+}
+const NUMBER_CYCLE = [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN]
+const numberLevels = (type: string) => Array.from({ length: 9 }, (_, level) => ({
   level,
-  format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level % 3],
+  format: level === 0 ? NUMBER_TYPES[type] : NUMBER_CYCLE[level % 3],
   text: `%${level + 1}.`, alignment: AlignmentType.LEFT,
   style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
 }))
 
+function headerFooterParagraph(hf: HeaderFooter, title: string): Paragraph {
+  const children: (string | (typeof PageNumber)[keyof typeof PageNumber])[] = []
+  const re = /\{(page|pages|title|date)\}/g
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(hf.text))) {
+    if (m.index > last) children.push(hf.text.slice(last, m.index))
+    if (m[1] === 'page') children.push(PageNumber.CURRENT)
+    else if (m[1] === 'pages') children.push(PageNumber.TOTAL_PAGES)
+    else if (m[1] === 'title') children.push(title)
+    else children.push(new Date().toLocaleDateString())
+    last = m.index + m[0].length
+  }
+  if (last < hf.text.length) children.push(hf.text.slice(last))
+  return new Paragraph({
+    alignment: ALIGN[hf.align],
+    children: [new TextRun({ children, size: 18, color: '666666' })],
+  })
+}
+
 export async function exportDocx(doc: JSONContent, page: PageSetup, title: string): Promise<string> {
-  const w = new Writer()
+  const w = new Writer(doc)
   await w.preloadImages(doc)
   const children = (doc.content || []).flatMap((n) => w.block(n))
   // Word needs a paragraph after a table that ends the document (and in table cells).
@@ -226,17 +305,24 @@ export async function exportDocx(doc: JSONContent, page: PageSetup, title: strin
     },
     numbering: {
       config: [
-        { reference: 'bullets', levels: bulletLevels },
-        { reference: 'numbers', levels: numberLevels },
+        ...Object.keys(BULLET_CHARS).map((k) => ({ reference: `bullets-${k}`, levels: bulletLevels(k) })),
+        ...Object.keys(NUMBER_TYPES).map((k) => ({ reference: `numbers-${k}`, levels: numberLevels(k) })),
       ],
     },
     sections: [{
       properties: {
         page: {
           size: { width: twips(dims.w), height: twips(dims.h), orientation: page.landscape ? 'landscape' : 'portrait' },
-          margin: { top: margin, bottom: margin, left: margin, right: margin },
+          margin: { top: margin, bottom: margin, left: margin, right: margin, header: Math.round(margin / 2), footer: Math.round(margin / 2) },
         },
+        titlePage: page.differentFirst || undefined,
       },
+      headers: page.header.text
+        ? { default: new Header({ children: [headerFooterParagraph(page.header, title)] }), ...(page.differentFirst ? { first: new Header({ children: [new Paragraph({})] }) } : {}) }
+        : undefined,
+      footers: page.footer.text
+        ? { default: new Footer({ children: [headerFooterParagraph(page.footer, title)] }), ...(page.differentFirst ? { first: new Footer({ children: [new Paragraph({})] }) } : {}) }
+        : undefined,
       children: children.length ? children : [new Paragraph({})],
     }],
   })

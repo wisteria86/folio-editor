@@ -8,10 +8,16 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 - **`/` menu:** type `/` on an empty line to insert headings, lists, quotes, code, tables, images, page breaks, dividers or today's date.
 - **Command palette:** `Ctrl+K` (`⌘K` on a Mac) finds any command by name ("export pdf", "landscape", "merge cells").
 - **Side panels:** a live outline of your headings on the left. On the right are style chips, font, alignment, line spacing, table tools, page size, orientation and margins.
-- **Word files:** opens .docx with headings, fonts, colours, sizes, alignment, lists, tables (including merged cells), images, links, page breaks and page setup. Anything it can't show yet (headers/footers, footnotes, comments, shapes) is listed in a banner when the file opens.
+- **Word files:** opens .docx with headings, fonts, colours, sizes, alignment, lists, tables (including merged cells), images, links, page breaks and page setup. Headers, footers and footnotes come across too. Anything it can't show yet (comments, shapes, charts) is listed in a banner when the file opens.
 - **Export:** PDF (matches the page on screen), .docx, .html, .md, .txt, and the lossless `.folio` format.
 - **Safety:** autosave recovery copies every 5 seconds while you have unsaved changes, atomic saves, and a prompt before closing with unsaved work.
-- **Also:** find and replace (with regex), focus mode, dark theme, zoom, spell check with right-click suggestions, drag-and-drop for images and documents, and clean paste (pasted text takes your document's style; there's a toggle to keep the source formatting).
+- **Formatting toolbar:** one quiet row with style, font, size, bold/italic/underline/strike, super/subscript, text colour and highlight (with custom colours), change case, alignment, lists, indents and inserts. Hide it with `Ctrl+Shift+T`.
+- **Paragraphs:** left indent, first-line and hanging indents, space before/after, line spacing, and a format painter.
+- **Lists:** bullets (disc, circle, square), numbering (1, a, A, i, I, with a custom start number) and checklists.
+- **Tables:** a size picker, rows and columns, merge and split, header row and column, cell shading, vertical alignment, borders (all, outside, rows, none) and resizable columns.
+- **Headers and footers:** with `{page}`, `{pages}`, `{title}` and `{date}`, optionally hidden on the first page. Page numbers are real in PDF, print and Word.
+- **Footnotes:** `Ctrl+Alt+F` inserts one, and you type the note right under the text. They renumber themselves, and they are real footnotes in Word files.
+- **Also:** an automatic table of contents, a symbol picker, image resizing and alignment with alt text, Legal paper size, find and replace (with regex), focus mode, dark theme, zoom, spell check with right-click suggestions, drag-and-drop for images and documents, and clean paste (pasted text takes your document's style; there's a toggle to keep the source formatting).
 
 ## Run it
 
@@ -40,6 +46,10 @@ Other scripts:
 | Find and replace | Ctrl+F |
 | Heading 1–4 / body text | Ctrl+Alt+1…4 / Ctrl+Alt+0 |
 | Page break | Ctrl+Enter |
+| Increase / decrease indent | Ctrl+M / Ctrl+Shift+M |
+| Footnote | Ctrl+Alt+F |
+| Toggle case | Shift+F3 |
+| Show/hide toolbar | Ctrl+Shift+T |
 | Link | Ctrl+L |
 | Focus mode | Ctrl+Shift+F |
 | Show/hide outline, styles panel | Ctrl+Shift+O, Ctrl+Shift+I |
@@ -57,4 +67,4 @@ On a Mac, use ⌘ instead of Ctrl.
 
 ## Next up (v1)
 
-ODT and RTF export, headers and footers, comments, local version history, templates, and true page-by-page layout.
+ODT and RTF export, comments, local version history, templates, and true page-by-page layout on screen. Page breaks already work in PDF and print.

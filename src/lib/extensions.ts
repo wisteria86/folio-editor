@@ -3,8 +3,9 @@ import StarterKit from '@tiptap/starter-kit'
 import { TextStyle, Color, FontFamily, FontSize, LineHeight } from '@tiptap/extension-text-style'
 import Highlight from '@tiptap/extension-highlight'
 import TextAlign from '@tiptap/extension-text-align'
-import Image from '@tiptap/extension-image'
-import { TableKit } from '@tiptap/extension-table'
+import { TableRow } from '@tiptap/extension-table'
+import { TaskList, TaskItem } from '@tiptap/extension-list'
+import { FORMATTING_EXTENSIONS, FormattedTable, FormattedTableCell, FormattedTableHeader, AlignedImage } from './formatting'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
 import { Placeholder, CharacterCount } from '@tiptap/extensions'
@@ -107,8 +108,18 @@ export function buildExtensions() {
     LineHeight,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ['heading', 'paragraph'], alignments: ['left', 'center', 'right', 'justify'] }),
-    Image.configure({ inline: false, allowBase64: true }),
-    TableKit.configure({ table: { resizable: true } }),
+    AlignedImage.configure({
+      inline: false,
+      allowBase64: true,
+      resize: { enabled: true, directions: ['bottom-right', 'bottom-left', 'top-right', 'top-left'], minWidth: 40, minHeight: 20, alwaysPreserveAspectRatio: true },
+    }),
+    FormattedTable.configure({ resizable: true, lastColumnResizable: false }),
+    TableRow,
+    FormattedTableCell,
+    FormattedTableHeader,
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    ...FORMATTING_EXTENSIONS,
     Subscript,
     Superscript,
     PageBreak,

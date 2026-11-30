@@ -45,6 +45,7 @@ interface Ctx {
   styles: Map<string, { name: string; basedOn?: string }>
   numFmt: Map<string, string> // `${numId}:${ilvl}` → 'bullet' | 'decimal' | …
   images: Map<string, string>
+  footnotes: Map<string, string>
   warn: Set<string>
 }
 
@@ -185,7 +186,9 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
             else if (descendants(c, 'chart').length) ctx.warn.add('Charts were left out (not supported yet).')
             else if (!blip) ctx.warn.add('Shapes and text boxes were left out (not supported yet).')
           } else if (c.localName === 'footnoteReference' || c.localName === 'endnoteReference') {
-            ctx.warn.add('Footnotes and endnotes were left out (coming in a later version).')
+            const note = ctx.footnotes.get(`${c.localName === 'footnoteReference' ? 'f' : 'e'}${attr(c, 'id')}`)
+            if (note !== undefined) text += `<sup data-footnote="${esc(note)}"></sup>`
+            else ctx.warn.add('Some footnotes could not be read and were left out.')
           } else if (c.localName === 'AlternateContent') {
             ctx.warn.add('Shapes and text boxes were left out (not supported yet).')
           }
@@ -223,8 +226,8 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
 
 function expandImages(html: string) {
   // Images are blocks in the editor: lift them out of the paragraph text.
-  return html.replace(/\u0000IMG([^|]*)\|(\d+)\u0000/g, (_m, src, w) =>
-    `</p><img src="${src}"${+w ? ` width="${Math.min(+w, 680)}"` : ''}><p>`)
+  return html.replace(/\u0000IMG(?:(center|right)~)?([^|]*)\|(\d+)\u0000/g, (_m, align, src, w) =>
+    `</p><img src="${src}"${+w ? ` width="${Math.min(+w, 680)}"` : ''}${align ? ` data-align="${align}"` : ''}><p>`)
 }
 
 interface ListFrame { tag: 'ul' | 'ol'; numId: string; level: number }
@@ -245,7 +248,21 @@ async function body(ctx: Ctx, container: Element): Promise<string> {
     const kind = blockKind(ctx, attr(kid(pPr, 'pStyle'), 'val'))
     const jc = attr(kid(pPr, 'jc'), 'val')
     const align = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : jc === 'both' || jc === 'distribute' ? 'justify' : null
-    const alignAttr = align ? ` style="text-align: ${align}"` : ''
+    const css: string[] = []
+    if (align) css.push(`text-align: ${align}`)
+    const ind = kid(pPr, 'ind')
+    const left = +(attr(ind, 'left') || attr(ind, 'start') || 0)
+    const firstLine = +(attr(ind, 'firstLine') || 0) - +(attr(ind, 'hanging') || 0)
+    const inList = !!kid(pPr, 'numPr')
+    if (left && !inList) css.push(`margin-left: ${Math.round((left / 567) * 100) / 100}cm`)
+    if (firstLine && !inList) css.push(`text-indent: ${Math.round((firstLine / 567) * 100) / 100}cm`)
+    const sp = kid(pPr, 'spacing')
+    if (attr(sp, 'before') != null) css.push(`margin-top: ${+attr(sp, 'before')! / 20}pt`)
+    if (attr(sp, 'after') != null) css.push(`margin-bottom: ${+attr(sp, 'after')! / 20}pt`)
+    const line = attr(sp, 'line'), rule = attr(sp, 'lineRule')
+    if (line && (!rule || rule === 'auto')) css.push(`line-height: ${Math.round((+line / 240) * 100) / 100}`)
+    const alignAttr = css.length ? ` style="${css.join('; ')}"` : ''
+    const imgAlign = align === 'center' || align === 'right' ? align : null
     const inner = await inlines(ctx, el)
     const numPr = kid(pPr, 'numPr')
     const numId = attr(kid(numPr, 'numId'), 'val')
@@ -257,12 +274,14 @@ async function body(ctx: Ctx, container: Element): Promise<string> {
     if (numId && numId !== '0' && kind === 'p') {
       const fmt = ctx.numFmt.get(`${numId}:${level}`) || 'decimal'
       const tag: 'ul' | 'ol' = fmt === 'bullet' || fmt === 'none' ? 'ul' : 'ol'
+      const olType = ({ lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' } as Record<string, string>)[fmt]
+      const open = tag === 'ol' && olType ? `<ol type="${olType}">` : `<${tag}>`
       const depth = level + 1
       if (stack.length && stack.length >= depth && stack[depth - 1].tag !== tag) closeLists(depth - 1)
       if (stack.length > depth) closeLists(depth)
       if (stack.length === depth) html += '</li><li>'
       while (stack.length < depth) {
-        html += `<${tag}><li>`
+        html += `${open}<li>`
         stack.push({ tag, numId, level: stack.length })
       }
       html += `<p${alignAttr}>${inner.split(PAGE_BREAK).join('')}</p>`
@@ -271,7 +290,7 @@ async function body(ctx: Ctx, container: Element): Promise<string> {
     closeLists(0)
 
     const tag = kind
-    const parts = inner.split(PAGE_BREAK)
+    const parts = (imgAlign ? inner.replace(/\u0000IMG/g, `\u0000IMG${imgAlign}~`) : inner).split(PAGE_BREAK)
     parts.forEach((part, i) => {
       if (i > 0) html += '<div data-page-break></div>'
       if (tag === 'blockquote') html += `<blockquote><p${alignAttr}>${part}</p></blockquote>`
@@ -283,7 +302,7 @@ async function body(ctx: Ctx, container: Element): Promise<string> {
 }
 
 async function table(ctx: Ctx, tbl: Element): Promise<string> {
-  type Cell = { html: string; colspan: number; rowspan: number; header: boolean; skip: boolean }
+  type Cell = { html: string; colspan: number; rowspan: number; header: boolean; skip: boolean; style?: string }
   const rows: Cell[][] = []
   const active = new Map<number, Cell>() // grid column → cell being vertically merged
   const trs = kids(tbl, 'tr')
@@ -301,7 +320,13 @@ async function table(ctx: Ctx, tbl: Element): Promise<string> {
         active.get(col)!.rowspan++
         row.push({ html: '', colspan: span, rowspan: 1, header, skip: true })
       } else {
-        const cell: Cell = { html: (await body(ctx, tc)) || '<p></p>', colspan: span, rowspan: 1, header, skip: false }
+        const fill = attr(kid(tcPr, 'shd'), 'fill')
+        const valign = attr(kid(tcPr, 'vAlign'), 'val')
+        const style: string[] = []
+        // F2F2F2 on a header row is our own default header shading, not a chosen colour.
+        if (fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toUpperCase() !== 'FFFFFF' && !(header && fill.toUpperCase() === 'F2F2F2')) style.push(`background-color: #${fill}`)
+        if (valign === 'center' || valign === 'bottom') style.push(`vertical-align: ${valign === 'center' ? 'middle' : 'bottom'}`)
+        const cell: Cell = { html: (await body(ctx, tc)) || '<p></p>', colspan: span, rowspan: 1, header, skip: false, style: style.join('; ') }
         if (vmVal === 'restart') active.set(col, cell)
         else active.delete(col)
         row.push(cell)
@@ -310,17 +335,60 @@ async function table(ctx: Ctx, tbl: Element): Promise<string> {
     }
     rows.push(row)
   }
-  let out = '<table><tbody>'
+  const tb = kid(kid(tbl, 'tblPr'), 'tblBorders')
+  const noBorders = tb && kids(tb).length > 0 && kids(tb).every((b) => ['nil', 'none'].includes(attr(b, 'val') || ''))
+  let out = `<table${noBorders ? ' data-borders="none"' : ''}><tbody>`
   for (const row of rows) {
     out += '<tr>'
     for (const c of row) {
       if (c.skip) continue
       const t = c.header ? 'th' : 'td'
-      out += `<${t}${c.colspan > 1 ? ` colspan="${c.colspan}"` : ''}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''}>${c.html}</${t}>`
+      out += `<${t}${c.colspan > 1 ? ` colspan="${c.colspan}"` : ''}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''}${c.style ? ` style="${c.style}"` : ''}>${c.html}</${t}>`
     }
     out += '</tr>'
   }
   return out + '</tbody></table>'
+}
+
+/** Header/footer text with page-number fields turned into {page} / {pages}. */
+function readHeaderFooter(root: Element): { text: string; align: 'left' | 'center' | 'right' } {
+  const paras = descendants(root, 'p')
+  let text = ''
+  let align: 'left' | 'center' | 'right' = 'left'
+  for (const p of paras) {
+    let line = ''
+    let inField = false
+    let skipResult = false
+    const walk = (el: Element) => {
+      for (const c of kids(el)) {
+        if (c.localName === 'fldSimple') {
+          const instr = (attr(c, 'instr') || '').trim().toUpperCase()
+          line += instr.startsWith('NUMPAGES') ? '{pages}' : instr.startsWith('PAGE') ? '{page}' : c.textContent
+        } else if (c.localName === 'r') {
+          for (const r of kids(c)) {
+            if (r.localName === 'fldChar') {
+              const t = attr(r, 'fldCharType')
+              if (t === 'begin') inField = true
+              else if (t === 'separate') { inField = false; skipResult = true }
+              else if (t === 'end') { inField = false; skipResult = false }
+            } else if (r.localName === 'instrText' && inField) {
+              const instr = (r.textContent || '').trim().toUpperCase()
+              if (instr.startsWith('NUMPAGES')) line += '{pages}'
+              else if (instr.startsWith('PAGE')) line += '{page}'
+            } else if (r.localName === 't' && !skipResult && !inField) line += r.textContent
+            else if (r.localName === 'tab' && !skipResult) line += '  '
+          }
+        } else if (['hyperlink', 'sdt', 'sdtContent', 'smartTag', 'ins'].includes(c.localName)) walk(c)
+      }
+    }
+    walk(p)
+    if (line.trim()) {
+      text += (text ? ' · ' : '') + line.trim()
+      const jc = attr(kid(kid(p, 'pPr'), 'jc'), 'val')
+      align = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : 'left'
+    }
+  }
+  return { text, align }
 }
 
 export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
@@ -333,7 +401,18 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
     styles: await loadStyles(zip),
     numFmt: await loadNumbering(zip),
     images: new Map(),
+    footnotes: new Map(),
     warn: new Set(),
+  }
+  for (const [file, prefix, tagName] of [['word/footnotes.xml', 'f', 'footnote'], ['word/endnotes.xml', 'e', 'endnote']] as const) {
+    const xml = await readText(zip, file)
+    if (!xml) continue
+    for (const fn of descendants(parseXml(xml).documentElement, tagName)) {
+      const type = attr(fn, 'type')
+      if (type === 'separator' || type === 'continuationSeparator') continue
+      const text = descendants(fn, 't').map((t) => t.textContent).join('').trim()
+      ctx.footnotes.set(`${prefix}${attr(fn, 'id')}`, text)
+    }
   }
   const doc = parseXml(docXml).documentElement
   const bodyEl = kid(doc, 'body')
@@ -354,8 +433,21 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
     const left = +(attr(pgMar, 'left') || 1440)
     page.marginCm = Math.round((left / 567) * 10) / 10
   }
-  if (sect && (kid(sect, 'headerReference') || kid(sect, 'footerReference'))) {
-    ctx.warn.add('Headers and footers were left out (coming in v1).')
+  if (sect) {
+    const titlePage = isOn(kid(sect, 'titlePg'))
+    for (const kind of ['header', 'footer'] as const) {
+      const ref = kids(sect, `${kind}Reference`).find((r) => attr(r, 'type') === 'default') || kids(sect, `${kind}Reference`)[0]
+      const rel = ref && ctx.rels.get(attr(ref, 'id') || '')
+      if (!rel) continue
+      const xml = await readText(zip, 'word/' + rel.target.replace(/^\.?\//, ''))
+      if (!xml) continue
+      const hf = readHeaderFooter(parseXml(xml).documentElement)
+      if (hf.text) {
+        page[kind] = hf
+        if (titlePage) page.differentFirst = true
+      }
+      if (descendants(parseXml(xml).documentElement, 'drawing').length) ctx.warn.add(`Images in the ${kind} were left out.`)
+    }
   }
   if (sect && kid(sect, 'cols') && +(attr(kid(sect, 'cols'), 'num') || 1) > 1) {
     ctx.warn.add('Multi-column layout was flattened to one column.')

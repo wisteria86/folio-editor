@@ -1,7 +1,7 @@
 // Plain formats: native .folio, HTML, Markdown and plain text — both directions.
 import TurndownService from 'turndown'
 import type { JSONContent } from '@tiptap/react'
-import { DEFAULT_PAGE, pageDims, type PageSetup } from './page'
+import { normalizePage, pageDims, type PageSetup } from './page'
 
 export interface FolioFile {
   format: 'folio'
@@ -19,10 +19,41 @@ export function toFolio(content: JSONContent, page: PageSetup): string {
 export function fromFolio(text: string): { content: JSONContent; page: PageSetup } {
   const f = JSON.parse(text) as FolioFile
   if (f.format !== 'folio' || !f.content) throw new Error('This is not a Folio document.')
-  return { content: f.content, page: { ...DEFAULT_PAGE, ...f.page } }
+  return { content: f.content, page: normalizePage(f.page) }
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+/**
+ * Turn live-only pieces into plain HTML for export: the table of contents becomes a
+ * list of headings, and footnote markers become numbered references with notes at the end.
+ */
+export function expandForExport(bodyHtml: string): string {
+  const doc = new DOMParser().parseFromString(`<body>${bodyHtml}</body>`, 'text/html')
+  const heads = Array.from(doc.body.querySelectorAll('h1, h2, h3'))
+  heads.forEach((h, i) => { if (!h.id) h.id = `h-${i + 1}` })
+  doc.body.querySelectorAll('div[data-toc]').forEach((toc) => {
+    const nav = doc.createElement('nav')
+    nav.className = 'toc'
+    nav.innerHTML = '<p><strong>Contents</strong></p><ul>' + heads.map((h) =>
+      `<li style="margin-left: ${(+h.tagName[1] - 1) * 1.2}em"><a href="#${h.id}">${esc(h.textContent || '')}</a></li>`).join('') + '</ul>'
+    toc.replaceWith(nav)
+  })
+  const notes: string[] = []
+  doc.body.querySelectorAll('sup[data-footnote]').forEach((sup) => {
+    const n = notes.push(sup.getAttribute('data-footnote') || '')
+    const ref = doc.createElement('sup')
+    ref.innerHTML = `<a href="#fn-${n}" id="fnref-${n}">${n}</a>`
+    sup.replaceWith(ref)
+  })
+  if (notes.length) {
+    const sec = doc.createElement('section')
+    sec.className = 'footnotes'
+    sec.innerHTML = '<hr><ol>' + notes.map((t, i) => `<li id="fn-${i + 1}">${esc(t)} <a href="#fnref-${i + 1}">↩</a></li>`).join('') + '</ol>'
+    doc.body.appendChild(sec)
+  }
+  return doc.body.innerHTML
+}
 
 /** A standalone web page that looks like the printed document. */
 export function toHtmlPage(bodyHtml: string, title: string, page: PageSetup): string {
@@ -45,6 +76,10 @@ export function toHtmlPage(bodyHtml: string, title: string, page: PageSetup): st
   img { max-width: 100%; height: auto; }
   pre { background: #f5f5f5; padding: .75em 1em; border-radius: 4px; overflow-x: auto; }
   .page-break { page-break-after: always; break-after: page; height: 0; }
+  ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+  ul[data-type="taskList"] li { display: flex; gap: .5em; }
+  .toc ul { list-style: none; padding-left: 0; }
+  .footnotes { font-size: 9pt; color: #555; }
 </style>
 </head>
 <body>
@@ -57,6 +92,10 @@ ${bodyHtml}
 function turndown() {
   const td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', emDelimiter: '*' })
   td.addRule('strike', { filter: ['s', 'del'], replacement: (c) => `~~${c}~~` })
+  td.addRule('taskItem', {
+    filter: (n) => n.nodeName === 'LI' && (n as HTMLElement).hasAttribute('data-checked'),
+    replacement: (content, n) => `- [${(n as HTMLElement).getAttribute('data-checked') === 'true' ? 'x' : ' '}] ${content.replace(/^\s+|\s+$/g, '').replace(/\n+/g, ' ')}\n`,
+  })
   td.addRule('mark', { filter: ['mark'], replacement: (c) => `==${c}==` })
   // GitHub-style tables
   td.addRule('tableCell', {
@@ -79,10 +118,15 @@ function turndown() {
 }
 
 export function toMarkdown(bodyHtml: string): string {
+  const notes: string[] = []
   const html = bodyHtml
+    .replace(/<sup[^>]*data-footnote="([^"]*)"[^>]*><\/sup>/g, (_m, t) => `[^${notes.push(t.replace(/&quot;/g, '"').replace(/&amp;/g, '&'))}]`)
+    .replace(/<div[^>]*data-toc[^>]*><\/div>/g, () => '')
     .replace(/<div[^>]*data-page-break[^>]*><\/div>/g, '<hr>') // page breaks become rules
     .replace(/<li><p>/g, '<li>').replace(/<\/p><\/li>/g, '</li>') // tight lists
-  return turndown().turndown(html).replace(/\n{3,}/g, '\n\n').trim() + '\n'
+  let md = turndown().turndown(html).replace(/\n{3,}/g, '\n\n').replace(/\\\[\^(\d+)\\\]/g, '[^$1]').trim() + '\n'
+  if (notes.length) md += '\n' + notes.map((t, i) => `[^${i + 1}]: ${t}`).join('\n') + '\n'
+  return md
 }
 
 export function toPlainText(text: string): string {
