@@ -126,10 +126,12 @@ button.primary:hover { filter: brightness(1.05); }
 
 /* Canvas and page */
 .canvas { flex: 1; overflow: auto; padding: 32px 24px 80px; }
-.page { position: relative; margin: 0 auto; background: var(--page); box-shadow: var(--shadow); border-radius: 2px; cursor: text;
-  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--page-h) - 1px), var(--line-2) calc(var(--page-h) - 1px), var(--line-2) var(--page-h)); }
-.page-gap { position: absolute; left: 0; right: 0; height: 0; pointer-events: none; }
-.page-gap span { position: absolute; right: 8px; top: -18px; font-size: 11px; color: var(--ink-3); }
+.page { position: relative; margin: 0 auto; cursor: text; box-sizing: border-box; }
+/* Each sheet of paper sits behind the one flowing document. */
+.sheet { position: absolute; left: 0; right: 0; background: var(--page); box-shadow: var(--shadow); border-radius: 2px; pointer-events: none; }
+.sheet-number { position: absolute; right: -36px; bottom: 4px; font-size: 11px; color: var(--ink-3); }
+.page > .doc, .page > .ProseMirror, .page .tiptap { position: relative; z-index: 1; }
+@media screen { .doc .pg-push { margin-top: var(--pg-gap) !important; } }
 
 /* The document itself */
 .doc { outline: none; font-family: var(--doc-font); font-size: 11pt; line-height: 1.5; color: var(--ink); min-height: 100%; word-wrap: break-word; caret-color: var(--accent); }
@@ -217,14 +219,14 @@ button.primary:hover { filter: brightness(1.05); }
 /* Focus mode: just the page */
 .app.focus .topbar, .app.focus .statusbar { opacity: 0; transition: opacity .2s; }
 .app.focus .topbar:hover, .app.focus .statusbar:hover { opacity: 1; }
-.app.focus .page { box-shadow: none; background-image: none; }
+.app.focus .sheet { box-shadow: none; }
 .app.focus .canvas { background: var(--page); }
-.app.focus .page-gap { display: none; }
+.app.focus .sheet-number { display: none; }
 
 /* Print and PDF: only the document */
 @media print {
   body, .app, .canvas { background: #fff !important; height: auto; overflow: visible; display: block; }
-  .topbar, .statusbar, .outline, .inspector, .banner, .findbar, .toasts, .page-gap, .bubble, .slash-menu { display: none !important; }
+  .topbar, .statusbar, .outline, .inspector, .banner, .findbar, .toasts, .sheet, .bubble, .slash-menu { display: none !important; }
   .workspace { display: block; }
   .canvas { padding: 0 !important; }
   .page { width: auto !important; min-height: 0 !important; padding: 0 !important; box-shadow: none; background-image: none !important; zoom: 1 !important; }
@@ -320,7 +322,7 @@ button.primary:hover { filter: brightness(1.05); }
 .doc .footnote-ref { counter-increment: footnote; cursor: pointer; color: var(--accent); font-size: .72em; padding: 0 1px; }
 .doc .footnote-ref::after { content: counter(footnote); }
 .doc .footnote-ref.ProseMirror-selectednode { outline: 1px solid var(--accent); border-radius: 2px; }
-.footnotes { margin-top: 2.5em; padding-top: .8em; border-top: 1px solid var(--line-2); width: 40%; min-width: 280px; font-family: var(--doc-font); font-size: 9pt; }
+.footnotes { position: relative; z-index: 1; margin-top: 2.5em; padding-top: .8em; border-top: 1px solid var(--line-2); width: 40%; min-width: 280px; font-family: var(--doc-font); font-size: 9pt; }
 .footnote-row { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 4px; }
 .footnote-num { border: 0; background: none; color: var(--accent); font-size: 8pt; padding: 2px 0 0; min-width: 14px; text-align: right; }
 .footnotes textarea { flex: 1; width: 100%; resize: none; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: none; font: inherit; color: var(--ink); padding: 1px 4px; line-height: 1.4; }
@@ -337,7 +339,7 @@ button.primary:hover { filter: brightness(1.05); }
 .toc-empty { color: var(--ink-3); font-style: italic; }
 
 /* header and footer previews in the page margins */
-.hf-preview { position: absolute; font: 9pt var(--doc-font); color: var(--ink-3); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hf-preview { position: absolute; z-index: 1; font: 9pt var(--doc-font); color: var(--ink-3); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hf-preview.align-center { text-align: center; } .hf-preview.align-right { text-align: right; }
 
 @media print {

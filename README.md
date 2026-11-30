@@ -4,6 +4,7 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 
 ## Features
 
+- **Real pages:** the document is laid out page by page on screen, the same as it prints. Text that would run past the bottom margin moves to the next sheet, and page breaks start a new page.
 - **Writing first:** the page is the screen. A small toolbar appears when you select text (style, size, bold/italic/underline/strike, colours, highlight, link).
 - **`/` menu:** type `/` on an empty line to insert headings, lists, quotes, code, tables, images, page breaks, dividers or today's date.
 - **Command palette:** `Ctrl+K` (`⌘K` on a Mac) finds any command by name ("export pdf", "landscape", "merge cells").
@@ -72,6 +73,6 @@ On a Mac, use ⌘ instead of Ctrl.
 - `src/lib/odtImport.ts`, `odtExport.ts`, `rtfImport.ts`, `rtfExport.ts`: OpenDocument and Rich Text.
 - `src/lib/formats.ts`: .folio, HTML, Markdown and plain text.
 
-## Next up
+## Known limits
 
-True page-by-page layout on screen. Page breaks already work in PDF and print.
+A single paragraph or table taller than a whole page isn't split across pages on screen (print and PDF do split it). Shapes, charts and text boxes in Word files are left out, and the banner says so when a file opens.

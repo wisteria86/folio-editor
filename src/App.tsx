@@ -27,6 +27,9 @@ import 'katex/dist/katex.min.css'
 import { Footnotes } from './components/Footnotes'
 import type { Mark } from '@tiptap/pm/model'
 import { CommentsPanel } from './components/CommentsPanel'
+import { pageLayout } from './lib/pagination'
+
+const PAGE_GAP = 28
 import { ChangesPanel } from './components/ChangesPanel'
 import { isTracking, listChanges, acceptAllJSON, hasChanges } from './lib/track'
 import { HistoryDialog, type VersionData } from './components/HistoryDialog'
@@ -165,19 +168,16 @@ export default function App() {
     ro.observe(el)
     return () => ro.disconnect()
   }, [editor])
+  // Page-by-page layout: the pagination plugin pushes content onto the next sheet.
+  const pitch = pagePx.h + PAGE_GAP
   useEffect(() => {
-    const el = pageRef.current
-    if (!el) return
-    const measure = () => {
-      const breaks = el.querySelectorAll('.page-break').length
-      setPageCount(Math.max(1, Math.ceil((el.scrollHeight - 1) / pagePx.h), breaks + 1))
-    }
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    editor?.on('update', measure)
-    measure()
-    return () => { ro.disconnect(); editor?.off('update', measure) }
-  }, [pagePx.h, editor])
+    pageLayout.set({ h: pagePx.h, m: pagePx.m, gap: PAGE_GAP, zoom })
+  }, [pagePx.h, pagePx.m, zoom, editor])
+  useEffect(() => {
+    const fn = (n: number) => setPageCount(n)
+    pageLayout.listeners.add(fn)
+    return () => { pageLayout.listeners.delete(fn) }
+  }, [])
 
   // ---- Print setup follows page setup ----
   useEffect(() => {
@@ -576,24 +576,25 @@ export default function App() {
             ref={pageRef}
             style={{
               width: pagePx.w,
-              minHeight: pagePx.h,
+              minHeight: pageCount * pitch - PAGE_GAP,
               padding: pagePx.m,
               zoom,
-              ['--page-h' as string]: `${pagePx.h}px`,
             }}
           >
-            {Array.from({ length: pageCount - 1 }, (_, i) => (
-              <div key={i} className="page-gap" style={{ top: pagePx.h * (i + 1) }}><span>Page {i + 2}</span></div>
+            {Array.from({ length: pageCount }, (_, i) => (
+              <div key={`s${i}`} className="sheet" style={{ top: pitch * i, height: pagePx.h }} aria-hidden="true">
+                {pageCount > 1 && <span className="sheet-number">{i + 1}</span>}
+              </div>
             ))}
             {Array.from({ length: pageCount }, (_, i) => (page.differentFirst && i === 0) ? null : (
               <div key={`hf${i}`}>
                 {page.header.text && (
-                  <div className={`hf-preview header align-${page.header.align}`} style={{ top: pagePx.h * i + pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
+                  <div className={`hf-preview header align-${page.header.align}`} style={{ top: pitch * i + pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
                     {fillTokens(page.header.text, i + 1, pageCount, baseName(meta.name))}
                   </div>
                 )}
                 {page.footer.text && (
-                  <div className={`hf-preview footer align-${page.footer.align}`} style={{ top: pagePx.h * (i + 1) - pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
+                  <div className={`hf-preview footer align-${page.footer.align}`} style={{ top: pitch * i + pagePx.h - pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
                     {fillTokens(page.footer.text, i + 1, pageCount, baseName(meta.name))}
                   </div>
                 )}

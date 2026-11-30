@@ -7,6 +7,7 @@ import { TableRow } from '@tiptap/extension-table'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { MATH_EXTENSIONS } from './math'
 import { TRACK_EXTENSIONS } from './track'
+import { Pagination } from './pagination'
 import { COMMENT_EXTENSIONS, FORMATTING_EXTENSIONS, FormattedTable, FormattedTableCell, FormattedTableHeader, AlignedImage } from './formatting'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
@@ -125,6 +126,7 @@ export function buildExtensions() {
     ...COMMENT_EXTENSIONS(),
     ...MATH_EXTENSIONS(),
     ...TRACK_EXTENSIONS(),
+    Pagination,
     Subscript,
     Superscript,
     PageBreak,

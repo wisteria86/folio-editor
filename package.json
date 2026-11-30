@@ -1,7 +1,7 @@
 {
   "name": "folio-editor",
   "productName": "Folio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Offline desktop word processor with a calmer UI than Word",
   "main": "electron/main.cjs",
   "private": true,
@@ -59,14 +59,20 @@
       "artifactName": "Folio-${version}.${ext}"
     },
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Folio"
-    }
+      "shortcutName": "Folio",
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createStartMenuShortcut": true,
+      "uninstallDisplayName": "Folio"
+    },
+    "copyright": "Folio"
   },
   "dependencies": {
     "@tiptap/extension-highlight": "^3.35.1",

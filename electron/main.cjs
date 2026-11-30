@@ -114,6 +114,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     title: 'Folio',
+    icon: path.join(__dirname, 'icon.png'),
     backgroundColor: '#f4f3ef',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
