@@ -6,7 +6,8 @@ import {
 } from 'docx'
 import type { JSONContent } from '@tiptap/react'
 import { pageDims, type HeaderFooter, type PageSetup } from './page'
-import { headingsOf } from './formatting'
+import { headingsOf, type Comments } from './formatting'
+import { CommentRangeEnd, CommentRangeStart, CommentReference } from 'docx'
 
 const CM_TO_TWIPS = 567
 
@@ -36,9 +37,9 @@ const halfPoints = (size?: string | null) => {
 
 const firstFont = (f?: string | null) => f ? f.split(',')[0].replace(/["']/g, '').trim() : undefined
 
-interface ImageInfo { data: Uint8Array; type: 'png' | 'jpg' | 'gif' | 'bmp'; w: number; h: number }
+export interface ImageInfo { data: Uint8Array; type: 'png' | 'jpg' | 'gif' | 'bmp'; w: number; h: number }
 
-async function loadImage(src: string, wantWidth?: number): Promise<ImageInfo | null> {
+export async function loadImage(src: string, wantWidth?: number): Promise<ImageInfo | null> {
   const m = /^data:image\/(png|jpe?g|gif|bmp|webp|svg\+xml);base64,(.*)$/i.exec(src)
   const img = new Image()
   img.src = src
@@ -65,9 +66,41 @@ async function loadImage(src: string, wantWidth?: number): Promise<ImageInfo | n
 }
 
 class Writer {
-  constructor(public doc: JSONContent) {}
+  /** comment id → numeric ids for the thread (parent first, then replies) */
+  commentIds = new Map<string, number[]>()
+  /** text nodes still to come for each comment, so we know where its range ends */
+  remaining = new Map<string, number>()
+  constructor(public doc: JSONContent, public comments: Comments = {}) {
+    let next = 0
+    const count = (n: JSONContent) => {
+      for (const m of n.marks || []) if (m.type === 'comment' && this.comments[m.attrs?.commentId]) this.remaining.set(m.attrs!.commentId, (this.remaining.get(m.attrs!.commentId) || 0) + 1)
+      for (const c of n.content || []) count(c)
+    }
+    count(doc)
+    for (const id of this.remaining.keys()) {
+      const t = this.comments[id]
+      this.commentIds.set(id, [next++, ...t.replies.map(() => next++)])
+    }
+  }
   images = new Map<string, ImageInfo | null>()
   listInstance = 0
+
+  private totals = new Map<string, number>()
+  countFor(id: string) {
+    if (!this.totals.size) for (const [k, v] of this.remaining) this.totals.set(k, v)
+    return this.totals.get(id)
+  }
+
+  commentsOption() {
+    const children = []
+    for (const [id, nums] of this.commentIds) {
+      const t = this.comments[id]
+      const para = (text: string) => text.split('\n').map((line) => new Paragraph({ children: [new TextRun(line)] }))
+      children.push({ id: nums[0], author: t.author, initials: initials(t.author), date: new Date(t.date), children: para(t.text), resolved: t.resolved })
+      t.replies.forEach((r, i) => children.push({ id: nums[i + 1], author: r.author, initials: initials(r.author), date: new Date(r.date), children: para(r.text), parentId: nums[0] }))
+    }
+    return children.length ? { children } : undefined
+  }
 
   async preloadImages(node: JSONContent) {
     if (node.type === 'image' && node.attrs?.src && !this.images.has(node.attrs.src)) {
@@ -105,8 +138,24 @@ class Writer {
         style: has('link') ? 'Hyperlink' : undefined,
       })
       const link = has('link')
+      const cms = marks.filter((m) => m.type === 'comment' && this.commentIds.has(m.attrs?.commentId)).map((m) => m.attrs!.commentId as string)
+      for (const id of cms) {
+        const nums = this.commentIds.get(id)!
+        // the first piece of text under this comment opens its range
+        if (this.remaining.get(id) === this.countFor(id)) for (const n of nums) out.push(new CommentRangeStart(n) as unknown as ParagraphChild)
+      }
       if (link?.attrs?.href) out.push(new ExternalHyperlink({ link: link.attrs.href, children: [run] }))
       else out.push(run)
+      for (const id of cms) {
+        const left = this.remaining.get(id)! - 1
+        this.remaining.set(id, left)
+        if (left === 0) {
+          for (const n of this.commentIds.get(id)!) {
+            out.push(new CommentRangeEnd(n) as unknown as ParagraphChild)
+            out.push(new TextRun({ children: [new CommentReference(n)] }))
+          }
+        }
+      }
     }
     return out
   }
@@ -277,8 +326,11 @@ function headerFooterParagraph(hf: HeaderFooter, title: string): Paragraph {
   })
 }
 
-export async function exportDocx(doc: JSONContent, page: PageSetup, title: string): Promise<string> {
-  const w = new Writer(doc)
+const initials = (name: string) => name.split(/\s+/).map((p) => p[0] || '').join('').slice(0, 3).toUpperCase() || 'ME'
+
+export async function exportDocx(doc: JSONContent, page: PageSetup, title: string, comments: Comments = {}): Promise<string> {
+  const w = new Writer(doc, comments)
+  w.countFor('')
   await w.preloadImages(doc)
   const children = (doc.content || []).flatMap((n) => w.block(n))
   // Word needs a paragraph after a table that ends the document (and in table cells).
@@ -290,6 +342,7 @@ export async function exportDocx(doc: JSONContent, page: PageSetup, title: strin
   const file = new Document({
     title,
     creator: 'Folio',
+    comments: w.commentsOption(),
     styles: {
       default: {
         document: { run: { font: 'Calibri', size: 22 }, paragraph: { spacing: { after: 160, line: 276 } } },

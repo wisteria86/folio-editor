@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/react'
 import { modKey } from './platform'
 
-export type ExportFormat = 'pdf' | 'docx' | 'html' | 'md' | 'txt' | 'folio'
+export type ExportFormat = 'pdf' | 'docx' | 'odt' | 'rtf' | 'html' | 'md' | 'txt' | 'folio'
 
 export interface AppActions {
   newDoc(): void
@@ -23,6 +23,9 @@ export interface AppActions {
   toggleToolbar(): void
   addPageNumbers(): void
   formatPainter(): void
+  addComment(): void
+  showHistory(): void
+  showComments(): void
 }
 
 export interface Command {
@@ -112,6 +115,11 @@ export const COMMANDS: Command[] = [
   { id: 'header-row', title: 'Toggle header row', group: 'Table', when: inTable, run: (e) => e.chain().focus().toggleHeaderRow().run() },
   { id: 'table-del', title: 'Delete table', group: 'Table', when: inTable, run: (e) => e.chain().focus().deleteTable().run() },
 
+  // Review
+  { id: 'comment', title: 'New comment', group: 'Edit', keywords: 'note review annotate', shortcut: k('Mod+Alt+M'), run: (_e, a) => a.addComment() },
+  { id: 'comments', title: 'Show comments', group: 'View', keywords: 'review notes', run: (_e, a) => a.showComments() },
+  { id: 'history', title: 'Version history…', group: 'File', keywords: 'versions restore backup revert previous', shortcut: k('Mod+Alt+Shift+H'), run: (_e, a) => a.showHistory() },
+
   // Edit
   { id: 'undo', title: 'Undo', group: 'Edit', shortcut: k('Mod+Z'), run: (e) => e.chain().focus().undo().run() },
   { id: 'redo', title: 'Redo', group: 'Edit', shortcut: k('Mod+Shift+Z'), run: (e) => e.chain().focus().redo().run() },
@@ -119,12 +127,14 @@ export const COMMANDS: Command[] = [
   { id: 'select-all', title: 'Select all', group: 'Edit', shortcut: k('Mod+A'), run: (e) => e.chain().focus().selectAll().run() },
 
   // File
-  { id: 'new', title: 'New document', group: 'File', shortcut: k('Mod+N'), run: (_e, a) => a.newDoc() },
-  { id: 'open', title: 'Open…', group: 'File', keywords: 'load file docx', shortcut: k('Mod+O'), run: (_e, a) => a.open() },
+  { id: 'new', title: 'New document from template…', group: 'File', keywords: 'blank letter resume cv report essay memo meeting', shortcut: k('Mod+N'), run: (_e, a) => a.newDoc() },
+  { id: 'open', title: 'Open…', group: 'File', keywords: 'load file docx odt rtf', shortcut: k('Mod+O'), run: (_e, a) => a.open() },
   { id: 'save', title: 'Save', group: 'File', shortcut: k('Mod+S'), run: (_e, a) => a.save() },
   { id: 'save-as', title: 'Save as…', group: 'File', shortcut: k('Mod+Shift+S'), run: (_e, a) => a.saveAs() },
   { id: 'export-pdf', title: 'Export as PDF', group: 'File', keywords: 'pdf print', run: (_e, a) => a.exportAs('pdf') },
   { id: 'export-docx', title: 'Export as Word (.docx)', group: 'File', keywords: 'word microsoft', run: (_e, a) => a.exportAs('docx') },
+  { id: 'export-odt', title: 'Export as OpenDocument (.odt)', group: 'File', keywords: 'libreoffice openoffice google docs', run: (_e, a) => a.exportAs('odt') },
+  { id: 'export-rtf', title: 'Export as Rich Text (.rtf)', group: 'File', keywords: 'wordpad textedit', run: (_e, a) => a.exportAs('rtf') },
   { id: 'export-html', title: 'Export as web page (.html)', group: 'File', keywords: 'html web', run: (_e, a) => a.exportAs('html') },
   { id: 'export-md', title: 'Export as Markdown (.md)', group: 'File', keywords: 'markdown md', run: (_e, a) => a.exportAs('md') },
   { id: 'export-folio', title: 'Save a copy as Folio document (.folio)', group: 'File', keywords: 'native lossless', run: (_e, a) => a.exportAs('folio') },

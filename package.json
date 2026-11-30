@@ -29,6 +29,16 @@
         "role": "Editor"
       },
       {
+        "ext": "odt",
+        "name": "OpenDocument text",
+        "role": "Editor"
+      },
+      {
+        "ext": "rtf",
+        "name": "Rich Text document",
+        "role": "Editor"
+      },
+      {
         "ext": "folio",
         "name": "Folio document",
         "role": "Editor"

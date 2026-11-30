@@ -1,6 +1,6 @@
 // Word-style formatting that Tiptap doesn't ship: paragraph indents and spacing,
 // change case, bullet styles, table cell shading, footnotes, table of contents.
-import { Extension, Node, mergeAttributes } from '@tiptap/react'
+import { Extension, Mark, Node, mergeAttributes } from '@tiptap/react'
 import { TableCell, TableHeader, Table } from '@tiptap/extension-table'
 import Image from '@tiptap/extension-image'
 import { TextSelection } from '@tiptap/pm/state'
@@ -348,6 +348,7 @@ export const TableOfContents = Node.create({
 })
 
 export const FORMATTING_EXTENSIONS = [ParagraphFormatting, TextCase, BulletStyle, CellFormat, Footnote, TableOfContents]
+export const COMMENT_EXTENSIONS = () => [CommentMark]
 
 /** Headings in the document, for a static table of contents in exports. */
 export function headingsOf(doc: import('@tiptap/react').JSONContent, maxLevel = 3) {
@@ -358,3 +359,74 @@ export function headingsOf(doc: import('@tiptap/react').JSONContent, maxLevel = 
 }
 
 export { num }
+
+// ---------------------------------------------------------------------------
+// Comments: the highlighted range is a mark that carries only the thread id.
+// The thread itself (text, author, replies, resolved) lives beside the document.
+
+export interface CommentReply { id: string; author: string; date: string; text: string }
+export interface CommentThread extends CommentReply { resolved?: boolean; replies: CommentReply[] }
+export type Comments = Record<string, CommentThread>
+
+declare module '@tiptap/react' {
+  interface Commands<ReturnType> {
+    comment: {
+      setComment: (id: string) => ReturnType
+      removeComment: (id: string) => ReturnType
+    }
+  }
+}
+
+export const CommentMark = Mark.create({
+  name: 'comment',
+  inclusive: false,
+  excludes: '', // comments may overlap
+  addAttributes() {
+    return {
+      commentId: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-comment-id'),
+        renderHTML: (a) => ({ 'data-comment-id': a.commentId }),
+      },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-comment-id]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes, { class: 'comment-mark' }), 0]
+  },
+  addCommands() {
+    return {
+      setComment: (id) => ({ commands }) => commands.setMark(this.name, { commentId: id }),
+      removeComment: (id) => ({ tr, state, dispatch }) => {
+        const type = state.schema.marks.comment
+        let found = false
+        state.doc.descendants((node, pos) => {
+          if (!node.isText) return
+          const m = node.marks.find((mk) => mk.type === type && mk.attrs.commentId === id)
+          if (m) { tr.removeMark(pos, pos + node.nodeSize, m); found = true }
+        })
+        if (found && dispatch) dispatch(tr)
+        return found
+      },
+    }
+  },
+})
+
+/** Comment ids in document order, with the text each one covers. */
+export function commentRanges(doc: import('@tiptap/pm/model').Node) {
+  const out = new Map<string, { from: number; to: number; quote: string }>()
+  doc.descendants((node, pos) => {
+    if (!node.isText) return
+    for (const m of node.marks) {
+      if (m.type.name !== 'comment' || !m.attrs.commentId) continue
+      const cur = out.get(m.attrs.commentId)
+      if (cur) { cur.to = pos + node.nodeSize; cur.quote += node.text }
+      else out.set(m.attrs.commentId, { from: pos, to: pos + node.nodeSize, quote: node.text || '' })
+    }
+  })
+  return out
+}
+
+export const newId = (prefix = 'c') => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`

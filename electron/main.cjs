@@ -13,12 +13,14 @@ let pendingOpenPath = null // a file passed on the command line or by the OS
 let allowClose = false
 
 const OPEN_FILTERS = [
-  { name: 'Documents', extensions: ['docx', 'folio', 'html', 'htm', 'md', 'markdown', 'txt'] },
+  { name: 'Documents', extensions: ['docx', 'odt', 'rtf', 'folio', 'html', 'htm', 'md', 'markdown', 'txt'] },
   { name: 'All files', extensions: ['*'] },
 ]
 
 const EXPORT_FILTERS = {
   docx: { name: 'Word document', extensions: ['docx'] },
+  odt: { name: 'OpenDocument text', extensions: ['odt'] },
+  rtf: { name: 'Rich Text Format', extensions: ['rtf'] },
   folio: { name: 'Folio document', extensions: ['folio'] },
   pdf: { name: 'PDF', extensions: ['pdf'] },
   html: { name: 'Web page', extensions: ['html'] },
@@ -43,7 +45,7 @@ async function readDocFile(filePath) {
   const data = await fs.readFile(filePath)
   await addRecent(filePath)
   // Binary formats travel as base64; text formats as utf8 strings.
-  if (ext === 'docx') return { path: filePath, name: path.basename(filePath), ext, base64: data.toString('base64') }
+  if (ext === 'docx' || ext === 'odt') return { path: filePath, name: path.basename(filePath), ext, base64: data.toString('base64') }
   return { path: filePath, name: path.basename(filePath), ext, text: data.toString('utf8') }
 }
 
@@ -64,11 +66,14 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: cmd('save') },
         { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: cmd('saveAs') },
+        { label: 'Version history…', click: cmd('history') },
         {
           label: 'Export',
           submenu: [
             { label: 'PDF…', click: cmd('export:pdf') },
             { label: 'Word (.docx)…', click: cmd('export:docx') },
+            { label: 'OpenDocument (.odt)…', click: cmd('export:odt') },
+            { label: 'Rich Text (.rtf)…', click: cmd('export:rtf') },
             { label: 'Web page (.html)…', click: cmd('export:html') },
             { label: 'Markdown (.md)…', click: cmd('export:md') },
             { label: 'Plain text (.txt)…', click: cmd('export:txt') },
@@ -180,7 +185,7 @@ ipcMain.handle('file:save', async (_e, { path: filePath, format, data, encoding,
   const tmp = target + '.folio-tmp'
   await fs.writeFile(tmp, buf)
   await fs.rename(tmp, target)
-  if (format === 'docx' || format === 'folio') await addRecent(target)
+  if (['docx', 'odt', 'rtf', 'folio'].includes(format)) await addRecent(target)
   return { path: target, name: path.basename(target) }
 })
 
@@ -232,10 +237,42 @@ ipcMain.handle('app:confirm-close', async (_e, { dirty, name }) => {
   return 'closed'
 })
 
+// ---- Version history: snapshots of each document, kept beside the app's data ----
+const crypto = require('node:crypto')
+const versionsDir = (key) => path.join(userData(), 'versions', crypto.createHash('sha1').update(String(key)).digest('hex').slice(0, 16))
+const MAX_VERSIONS = 60
+
+ipcMain.handle('versions:list', async (_e, key) => {
+  const dir = versionsDir(key)
+  const index = await readJson(path.join(dir, 'index.json'), [])
+  return index
+})
+ipcMain.handle('versions:read', async (_e, key, id) => {
+  if (!/^[\w-]+$/.test(id)) return null
+  return readJson(path.join(versionsDir(key), id + '.json'), null)
+})
+ipcMain.handle('versions:save', async (_e, key, entry, data) => {
+  const dir = versionsDir(key)
+  await fs.mkdir(dir, { recursive: true })
+  const id = `v${Date.now()}`
+  await fs.writeFile(path.join(dir, id + '.json'), JSON.stringify(data))
+  let index = await readJson(path.join(dir, 'index.json'), [])
+  index.unshift({ ...entry, id, date: new Date().toISOString() })
+  // Keep every named version; trim the oldest automatic ones.
+  const auto = index.filter((v) => !v.named)
+  if (auto.length > MAX_VERSIONS) {
+    const drop = new Set(auto.slice(MAX_VERSIONS).map((v) => v.id))
+    for (const d of drop) await fs.rm(path.join(dir, d + '.json'), { force: true })
+    index = index.filter((v) => !drop.has(v.id))
+  }
+  await fs.writeFile(path.join(dir, 'index.json'), JSON.stringify(index))
+  return id
+})
+
 ipcMain.handle('app:set-title', async (_e, title) => { if (win) win.setTitle(title) })
 
 // ---- App lifecycle ----
-const argFile = process.argv.slice(isDev ? 2 : 1).find((a) => /\.(docx|folio|md|txt|html?)$/i.test(a))
+const argFile = process.argv.slice(isDev ? 2 : 1).find((a) => /\.(docx|odt|rtf|folio|md|txt|html?)$/i.test(a))
 if (argFile) pendingOpenPath = path.resolve(argFile)
 
 app.on('open-file', (e, filePath) => { // macOS double-click
@@ -248,7 +285,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_e, argv) => {
-    const f = argv.find((a) => /\.(docx|folio|md|txt|html?)$/i.test(a))
+    const f = argv.find((a) => /\.(docx|odt|rtf|folio|md|txt|html?)$/i.test(a))
     if (win) {
       if (win.isMinimized()) win.restore()
       win.focus()

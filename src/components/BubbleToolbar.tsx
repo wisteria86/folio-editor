@@ -7,7 +7,7 @@ const COLORS = ['#1d1d1f', '#c62828', '#ef6c00', '#2e7d32', '#1565c0', '#6a1b9a'
 const HIGHLIGHTS = ['#fff59d', '#c8e6c9', '#b3e5fc', '#f8bbd0', '#ffe0b2']
 
 /** Appears over selected text. The everyday formatting, nothing else. */
-export function BubbleToolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
+export function BubbleToolbar({ editor, onLink, onComment }: { editor: Editor; onLink: () => void; onComment: () => void }) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -80,6 +80,7 @@ export function BubbleToolbar({ editor, onLink }: { editor: Editor; onLink: () =
         </div>
         <span className="bubble-sep" />
         <button className={s.link ? 'on' : ''} title={`Link (${modKey}+L)`} onClick={onLink}>Link</button>
+        <button title={`Comment (${modKey}+Alt+M)`} onClick={onComment}>Comment</button>
         <button title="Clear formatting" onClick={() => editor.chain().focus().unsetAllMarks().run()}>Clear</button>
       </div>
     </BubbleMenu>

@@ -6,6 +6,10 @@ import { platform, desktop, base64ToBytes, modKey, type OpenedFile } from './lib
 import { DEFAULT_PAGE, MM_TO_PX, fillTokens, normalizePage, pageDims, tokensToCssContent, type PageSetup } from './lib/page'
 import { importDocx } from './lib/docxImport'
 import { exportDocx } from './lib/docxExport'
+import { exportOdt } from './lib/odtExport'
+import { importOdt } from './lib/odtImport'
+import { exportRtf } from './lib/rtfExport'
+import { importRtf } from './lib/rtfImport'
 import { cleanHtml, expandForExport, fromFolio, markdownToHtml, textToHtml, toFolio, toHtmlPage, toMarkdown, toPlainText } from './lib/formats'
 import { WELCOME_HTML } from './lib/welcome'
 import { CommandPalette } from './components/CommandPalette'
@@ -18,12 +22,16 @@ import { Toolbar } from './components/Toolbar'
 import { TableDialog, SymbolDialog } from './components/Dialogs'
 import { Footnotes } from './components/Footnotes'
 import type { Mark } from '@tiptap/pm/model'
+import { CommentsPanel } from './components/CommentsPanel'
+import { HistoryDialog, type VersionData } from './components/HistoryDialog'
+import { TemplateDialog } from './components/TemplateDialog'
+import { newId, type Comments } from './lib/formatting'
 
-interface DocMeta { name: string; path: string | null; format: 'folio' | 'docx' | null }
+interface DocMeta { name: string; path: string | null; format: 'folio' | 'docx' | 'odt' | 'rtf' | null }
 interface Toast { id: number; text: string; kind?: 'error' | 'ok' }
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '')
-const SAVEABLE = new Set(['folio', 'docx'])
+const SAVEABLE = new Set(['folio', 'docx', 'odt', 'rtf'])
 
 export default function App() {
   const [meta, setMeta] = useState<DocMeta>({ name: 'Untitled', path: null, format: null })
@@ -51,6 +59,14 @@ export default function App() {
   const [painter, setPainter] = useState<{ marks: readonly Mark[]; para: Record<string, unknown> } | null>(null)
   const [footnoteFocus, setFootnoteFocus] = useState<number | null>(null)
   const footnoteClick = useRef<(pos: number) => void>(() => {})
+  const [comments, setCommentsRaw] = useState<Comments>({})
+  const [activeComment, setActiveComment] = useState<string | null>(null)
+  const [sideTab, setSideTab] = useState<'format' | 'comments'>('format')
+  const [author, setAuthor] = useState(() => localStorage.getItem('folio-author') || '')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const commentClick = useRef<(id: string) => void>(() => {})
+  const setComments = useCallback((fn: (c: Comments) => Comments) => { setCommentsRaw(fn); setDirty(true) }, [])
   const slashRef = useRef<SlashHandle>(null)
   const slashOpen = useRef(false)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -74,11 +90,18 @@ export default function App() {
         if (node.type.name === 'footnote') { footnoteClick.current(nodePos); return true }
         return false
       },
+      handleClick: (view, pos) => {
+        const $pos = view.state.doc.resolve(pos)
+        const marks = [...$pos.marks(), ...($pos.nodeAfter?.marks || [])]
+        const c = marks.find((m) => m.type.name === 'comment')
+        if (c) commentClick.current(c.attrs.commentId)
+        return false
+      },
       handleDrop: (view, event) => {
         const files = Array.from(event.dataTransfer?.files || [])
         if (!files.length) return false
         const imgs = files.filter((f) => f.type.startsWith('image/'))
-        const docs = files.filter((f) => /\.(docx|folio|md|markdown|txt|html?)$/i.test(f.name))
+        const docs = files.filter((f) => /\.(docx|odt|rtf|folio|md|markdown|txt|html?)$/i.test(f.name))
         if (docs.length) { event.preventDefault(); void openFileRef.current?.(docs[0]); return true }
         if (!imgs.length) return false
         event.preventDefault()
@@ -193,11 +216,14 @@ export default function App() {
   }, [meta.name, dirty])
 
   // ---- Loading documents ----
-  const loadContent = useCallback((content: string | object, next: DocMeta, nextPage?: Partial<PageSetup>) => {
+  const loadContent = useCallback((content: string | object, next: DocMeta, nextPage?: Partial<PageSetup>, nextComments: Comments = {}) => {
     if (!editor) return
     loading.current = true
     editor.commands.setContent(content as string, { emitUpdate: false })
     loading.current = false
+    setCommentsRaw(nextComments)
+    setActiveComment(null)
+    setSideTab(Object.keys(nextComments).length ? 'comments' : 'format')
     editor.commands.focus('start')
     setPage(normalizePage(nextPage))
     setMeta(next)
@@ -211,12 +237,22 @@ export default function App() {
       setWarnings(null)
       if (f.ext === 'docx') {
         const res = await importDocx(base64ToBytes(f.base64!))
-        loadContent(res.html, { name: f.name, path: f.path || null, format: 'docx' }, res.page)
+        loadContent(res.html, { name: f.name, path: f.path || null, format: 'docx' }, res.page, res.comments)
+        if (res.warnings.length) setWarnings(res.warnings)
+        else toast(`Opened ${f.name}`, 'ok')
+      } else if (f.ext === 'odt') {
+        const res = await importOdt(base64ToBytes(f.base64!))
+        loadContent(res.html, { name: f.name, path: f.path || null, format: 'odt' }, res.page, res.comments)
+        if (res.warnings.length) setWarnings(res.warnings)
+        else toast(`Opened ${f.name}`, 'ok')
+      } else if (f.ext === 'rtf') {
+        const res = importRtf(f.text!)
+        loadContent(res.html, { name: f.name, path: f.path || null, format: 'rtf' }, res.page)
         if (res.warnings.length) setWarnings(res.warnings)
         else toast(`Opened ${f.name}`, 'ok')
       } else if (f.ext === 'folio') {
-        const { content, page: p } = fromFolio(f.text!)
-        loadContent(content, { name: f.name, path: f.path || null, format: 'folio' }, p)
+        const { content, page: p, comments: c } = fromFolio(f.text!)
+        loadContent(content, { name: f.name, path: f.path || null, format: 'folio' }, p, c)
       } else if (f.ext === 'md' || f.ext === 'markdown') {
         loadContent(markdownToHtml(f.text!), { name: baseName(f.name), path: null, format: null })
       } else if (f.ext === 'html' || f.ext === 'htm') {
@@ -234,7 +270,7 @@ export default function App() {
     const ext = file.name.split('.').pop()!.toLowerCase()
     const path = (file as File & { path?: string }).path
     if (desktop && path) return loadFile(await desktop.openPath(path))
-    if (ext === 'docx') {
+    if (ext === 'docx' || ext === 'odt') {
       const bytes = new Uint8Array(await file.arrayBuffer())
       let b64 = ''
       for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -252,8 +288,10 @@ export default function App() {
       if (format === 'pdf') return await platform.exportPdf(`${name}.pdf`, page.size)
       let data: string
       let encoding: 'utf8' | 'base64' = 'utf8'
-      if (format === 'docx') { data = await exportDocx(editor.getJSON(), page, name); encoding = 'base64' }
-      else if (format === 'folio') data = toFolio(editor.getJSON(), page)
+      if (format === 'docx') { data = await exportDocx(editor.getJSON(), page, name, comments); encoding = 'base64' }
+      else if (format === 'odt') { data = await exportOdt(editor.getJSON(), page, name, comments); encoding = 'base64' }
+      else if (format === 'rtf') data = await exportRtf(editor.getJSON(), page, name, comments)
+      else if (format === 'folio') data = toFolio(editor.getJSON(), page, comments)
       else if (format === 'html') data = toHtmlPage(expandForExport(editor.getHTML()), name, page)
       else if (format === 'md') data = toMarkdown(editor.getHTML())
       else data = toPlainText(editor.getText({ blockSeparator: '\n\n' }))
@@ -263,7 +301,15 @@ export default function App() {
       toast(`Couldn't save: ${(err as Error).message}`, 'error')
       return null
     }
-  }, [editor, meta.name, page, toast])
+  }, [editor, meta.name, page, toast, comments])
+
+  // ---- Version history ----
+  const docKey = meta.path || `unsaved:${baseName(meta.name)}`
+  const snapshot = useCallback((): VersionData => ({ content: editor!.getJSON(), page, comments }), [editor, page, comments])
+  const saveVersion = useCallback(async (label: string, named: boolean, key = docKey) => {
+    if (!editor) return
+    await platform.saveVersion(key, { label, named, words: editor.storage.characterCount.words() as number }, snapshot())
+  }, [editor, docKey, snapshot])
 
   const save = useCallback(async (saveAs = false) => {
     const format = meta.format && SAVEABLE.has(meta.format) ? meta.format : 'docx'
@@ -272,9 +318,10 @@ export default function App() {
     setMeta({ name: res.name, path: res.path || null, format })
     setDirty(false)
     void platform.clearRecovery()
+    void saveVersion('Saved', false, res.path || `unsaved:${baseName(res.name)}`)
     toast(`Saved ${res.name}`, 'ok')
     return true
-  }, [meta, writeFormat, toast])
+  }, [meta, writeFormat, toast, saveVersion])
 
   const exportAs = useCallback(async (format: ExportFormat) => {
     const res = await writeFormat(format, { saveAs: true })
@@ -284,7 +331,7 @@ export default function App() {
   const confirmDiscard = useCallback(() => !dirty || window.confirm(`Discard unsaved changes to “${meta.name}”?`), [dirty, meta.name])
 
   const actions: AppActions = useMemo(() => ({
-    newDoc: () => { if (confirmDiscard()) { loadContent('<p></p>', { name: 'Untitled', path: null, format: null }); setWarnings(null); void platform.clearRecovery() } },
+    newDoc: () => { if (confirmDiscard()) setTemplatesOpen(true) },
     open: async () => { if (!confirmDiscard()) return; const f = await platform.openDialog(); if (f) await loadFile(f) },
     save: () => void save(false),
     saveAs: () => void save(true),
@@ -303,7 +350,18 @@ export default function App() {
       input.click()
     },
     insertLink: () => setLinkOpen((editor?.getAttributes('link').href as string) || ''),
-    pageSetup: () => { setShowInspector(true); toast('Page settings are in the panel on the right.') },
+    pageSetup: () => { setShowInspector(true); setSideTab('format'); toast('Page settings are in the panel on the right.') },
+    addComment: () => {
+      if (!editor || editor.state.selection.empty) { toast('Select some text to comment on.'); return }
+      const id = newId()
+      editor.chain().focus().setComment(id).run()
+      setComments((c) => ({ ...c, [id]: { id, author: author || 'Me', date: new Date().toISOString(), text: '', replies: [] } }))
+      setShowInspector(true)
+      setSideTab('comments')
+      setActiveComment(id)
+    },
+    showHistory: () => setHistoryOpen(true),
+    showComments: () => { setShowInspector(true); setSideTab('comments') },
     insertTable: () => setTableDialog(true),
     insertSymbol: () => setSymbolDialog(true),
     toggleToolbar: () => setShowToolbar((v) => !v),
@@ -317,7 +375,19 @@ export default function App() {
         para: { indent: para.indent, firstLine: para.firstLine, spaceBefore: para.spaceBefore, spaceAfter: para.spaceAfter, lineHeight: para.lineHeight, textAlign: para.textAlign },
       })
     },
-  }), [confirmDiscard, loadContent, loadFile, save, exportAs, editor, toast])
+  }), [confirmDiscard, loadContent, loadFile, save, exportAs, editor, toast, author, setComments])
+
+  commentClick.current = (id) => { setActiveComment(id); setShowInspector(true); setSideTab('comments') }
+  useEffect(() => { localStorage.setItem('folio-author', author) }, [author])
+
+  // Highlight the active comment; hide resolved ones.
+  useEffect(() => {
+    let style = document.getElementById('comment-style') as HTMLStyleElement | null
+    if (!style) { style = document.createElement('style'); style.id = 'comment-style'; document.head.appendChild(style) }
+    const resolved = Object.values(comments).filter((c) => c.resolved).map((c) => `.comment-mark[data-comment-id="${c.id}"]`)
+    style.textContent = (resolved.length ? `${resolved.join(',')} { background: none !important; border-bottom: 0 !important; }` : '') +
+      (activeComment ? ` .comment-mark[data-comment-id="${activeComment}"] { background: var(--comment-active) !important; }` : '')
+  }, [comments, activeComment])
 
   // ---- Keyboard shortcuts (desktop menus already own some of these) ----
   useEffect(() => {
@@ -337,6 +407,8 @@ export default function App() {
       else if (key === 'o') run(actions.open)
       else if (key === 'i' && e.shiftKey) run(actions.toggleInspector)
       else if (key === 't' && e.shiftKey) run(actions.toggleToolbar)
+      else if (key === 'm' && e.altKey) run(actions.addComment)
+      else if (key === 'h' && e.altKey && e.shiftKey) run(actions.showHistory)
       else if (key === 'c' && e.shiftKey && e.altKey) run(actions.formatPainter)
       else if (key === 'n' && !e.shiftKey) run(actions.newDoc)
       else if (key === 'p') run(actions.print)
@@ -359,6 +431,7 @@ export default function App() {
       else if (id === 'focus') actions.toggleFocus()
       else if (id === 'theme') actions.toggleTheme()
       else if (id === 'toolbar') actions.toggleToolbar()
+      else if (id === 'history') actions.showHistory()
       else if (id.startsWith('export:')) actions.exportAs(id.slice(7) as ExportFormat)
       else if (id in actions) (actions as unknown as Record<string, () => void>)[id]()
     })
@@ -385,7 +458,7 @@ export default function App() {
   useEffect(() => {
     if (!dirty || !editor) return
     const t = setInterval(() => {
-      void platform.writeRecovery({ savedAt: Date.now(), name: meta.name, path: meta.path, doc: { content: editor.getJSON(), page } })
+      void platform.writeRecovery({ savedAt: Date.now(), name: meta.name, path: meta.path, doc: { content: editor.getJSON(), page, comments } })
     }, 5000)
     return () => clearInterval(t)
   }, [dirty, editor, meta.name, meta.path, page])
@@ -408,8 +481,8 @@ export default function App() {
   if (!editor) return null
 
   const restore = () => {
-    const d = recovery!.doc as { content: object; page: PageSetup }
-    loadContent(d.content, { name: recovery!.name, path: null, format: null }, d.page)
+    const d = recovery!.doc as { content: object; page: PageSetup; comments?: Comments }
+    loadContent(d.content, { name: recovery!.name, path: null, format: null }, d.page, d.comments || {})
     setDirty(true)
     setRecovery(null)
     toast('Recovered your unsaved work. Save it to keep it.', 'ok')
@@ -496,7 +569,17 @@ export default function App() {
           </div>
         </main>
         {showInspector && !focus && (
-          <Inspector editor={editor} page={page} onPage={(p) => { setPage(p); setDirty(true) }} pasteKeeps={pasteKeeps} onPasteKeeps={setPasteKeeps} />
+          <div className="side">
+            <div className="side-tabs" role="tablist">
+              <button role="tab" aria-selected={sideTab === 'format'} className={sideTab === 'format' ? 'on' : ''} onClick={() => setSideTab('format')}>Format</button>
+              <button role="tab" aria-selected={sideTab === 'comments'} className={sideTab === 'comments' ? 'on' : ''} onClick={() => setSideTab('comments')}>
+                Comments{Object.values(comments).filter((c) => !c.resolved).length ? ` (${Object.values(comments).filter((c) => !c.resolved).length})` : ''}
+              </button>
+            </div>
+            {sideTab === 'format'
+              ? <Inspector editor={editor} page={page} onPage={(p) => { setPage(p); setDirty(true) }} pasteKeeps={pasteKeeps} onPasteKeeps={setPasteKeeps} />
+              : <CommentsPanel editor={editor} comments={comments} setComments={setComments} active={activeComment} setActive={setActiveComment} author={author} setAuthor={setAuthor} />}
+          </div>
         )}
       </div>
 
@@ -514,8 +597,36 @@ export default function App() {
         </span>
       </footer>
 
-      <BubbleToolbar editor={editor} onLink={actions.insertLink} />
+      <BubbleToolbar editor={editor} onLink={actions.insertLink} onComment={actions.addComment} />
       {slash && <SlashMenu ref={slashRef} editor={editor} app={actions} state={slash} onClose={() => setSlash(null)} />}
+      {templatesOpen && (
+        <TemplateDialog
+          onClose={() => setTemplatesOpen(false)}
+          onPick={(t) => {
+            setTemplatesOpen(false)
+            loadContent(t.html, { name: t.id === 'blank' ? 'Untitled' : t.name, path: null, format: null }, t.page)
+            setWarnings(null)
+            void platform.clearRecovery()
+          }}
+        />
+      )}
+      {historyOpen && (
+        <HistoryDialog
+          docKey={docKey}
+          docName={meta.name}
+          onClose={() => setHistoryOpen(false)}
+          onSaveNamed={(label) => saveVersion(label, true)}
+          onRestore={async (d, label) => {
+            await saveVersion('Before restoring', false)
+            editor.chain().setContent(d.content).run() // undoable
+            setPage(normalizePage(d.page as Partial<PageSetup>))
+            setCommentsRaw((d.comments as Comments) || {})
+            setDirty(true)
+            setHistoryOpen(false)
+            toast(`Restored “${label}”. Save to keep it.`, 'ok')
+          }}
+        />
+      )}
       {tableDialog && <TableDialog editor={editor} onClose={() => setTableDialog(false)} />}
       {symbolDialog && <SymbolDialog editor={editor} onClose={() => setSymbolDialog(false)} />}
       {palette && <CommandPalette editor={editor} app={actions} onClose={() => setPalette(false)} />}
@@ -559,7 +670,7 @@ function ExportMenu({ onExport }: { onExport: (f: ExportFormat) => void }) {
     return () => window.removeEventListener('mousedown', close)
   }, [open])
   const items: [ExportFormat, string][] = [
-    ['pdf', 'PDF'], ['docx', 'Word (.docx)'], ['html', 'Web page (.html)'], ['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['folio', 'Folio document (.folio)'],
+    ['pdf', 'PDF'], ['docx', 'Word (.docx)'], ['odt', 'OpenDocument (.odt)'], ['rtf', 'Rich Text (.rtf)'], ['html', 'Web page (.html)'], ['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['folio', 'Folio document (.folio)'],
   ]
   return (
     <div className="menu-wrap">

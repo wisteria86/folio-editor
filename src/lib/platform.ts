@@ -25,6 +25,14 @@ export interface RecoverySnapshot {
   doc: unknown
 }
 
+export interface VersionEntry {
+  id: string
+  date: string
+  label: string
+  named: boolean
+  words: number
+}
+
 interface FolioBridge {
   isDesktop: true
   platform: string
@@ -41,6 +49,9 @@ interface FolioBridge {
   clearRecovery(): Promise<void>
   confirmClose(info: { dirty: boolean; name: string }): Promise<'cancel' | 'save' | 'closed'>
   setTitle(t: string): Promise<void>
+  listVersions(key: string): Promise<VersionEntry[]>
+  readVersion(key: string, id: string): Promise<unknown>
+  saveVersion(key: string, entry: Omit<VersionEntry, 'id' | 'date'>, data: unknown): Promise<string>
   onMenu(cb: (id: string) => void): () => void
   onOpenPath(cb: (p: string) => void): () => void
   onBeforeClose(cb: () => void): () => void
@@ -55,6 +66,7 @@ export const isMac = desktop ? desktop.platform === 'darwin' : /Mac/.test(naviga
 export const modKey = isMac ? '⌘' : 'Ctrl'
 
 const RECOVERY_KEY = 'folio-recovery'
+const VERSIONS_KEY = (k: string) => `folio-versions:${k}`
 
 function download(name: string, blob: Blob) {
   const a = document.createElement('a')
@@ -83,12 +95,12 @@ export const platform = {
     return new Promise((resolve) => {
       const input = document.createElement('input')
       input.type = 'file'
-      input.accept = '.docx,.folio,.html,.htm,.md,.markdown,.txt'
+      input.accept = '.docx,.odt,.rtf,.folio,.html,.htm,.md,.markdown,.txt'
       input.onchange = async () => {
         const f = input.files?.[0]
         if (!f) return resolve(null)
         const ext = f.name.split('.').pop()!.toLowerCase()
-        if (ext === 'docx') resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
+        if (ext === 'docx' || ext === 'odt') resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
         else resolve({ name: f.name, ext, text: await f.text() })
       }
       input.click()
@@ -121,6 +133,24 @@ export const platform = {
   async readRecovery(): Promise<RecoverySnapshot | null> {
     if (desktop) return desktop.readRecovery()
     try { return JSON.parse(localStorage.getItem(RECOVERY_KEY) || 'null') } catch { return null }
+  },
+  async listVersions(key: string): Promise<VersionEntry[]> {
+    if (desktop) return desktop.listVersions(key)
+    return JSON.parse(localStorage.getItem(VERSIONS_KEY(key)) || '[]').map(({ data: _d, ...v }: VersionEntry & { data: unknown }) => v)
+  },
+  async readVersion(key: string, id: string): Promise<unknown> {
+    if (desktop) return desktop.readVersion(key, id)
+    const list = JSON.parse(localStorage.getItem(VERSIONS_KEY(key)) || '[]') as (VersionEntry & { data: unknown })[]
+    return list.find((v) => v.id === id)?.data ?? null
+  },
+  async saveVersion(key: string, entry: Omit<VersionEntry, 'id' | 'date'>, data: unknown) {
+    if (desktop) return desktop.saveVersion(key, entry, data)
+    // Browser mode keeps only a few versions; localStorage is small.
+    const list = JSON.parse(localStorage.getItem(VERSIONS_KEY(key)) || '[]')
+    const id = `v${Date.now()}`
+    list.unshift({ ...entry, id, date: new Date().toISOString(), data })
+    try { localStorage.setItem(VERSIONS_KEY(key), JSON.stringify(list.slice(0, 10))) } catch { /* storage full */ }
+    return id
   },
   async clearRecovery() {
     if (desktop) return desktop.clearRecovery()

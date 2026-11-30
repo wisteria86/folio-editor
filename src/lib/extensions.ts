@@ -5,7 +5,7 @@ import Highlight from '@tiptap/extension-highlight'
 import TextAlign from '@tiptap/extension-text-align'
 import { TableRow } from '@tiptap/extension-table'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
-import { FORMATTING_EXTENSIONS, FormattedTable, FormattedTableCell, FormattedTableHeader, AlignedImage } from './formatting'
+import { COMMENT_EXTENSIONS, FORMATTING_EXTENSIONS, FormattedTable, FormattedTableCell, FormattedTableHeader, AlignedImage } from './formatting'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
 import { Placeholder, CharacterCount } from '@tiptap/extensions'
@@ -120,6 +120,7 @@ export function buildExtensions() {
     TaskList,
     TaskItem.configure({ nested: true }),
     ...FORMATTING_EXTENSIONS,
+    ...COMMENT_EXTENSIONS(),
     Subscript,
     Superscript,
     PageBreak,

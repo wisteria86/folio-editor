@@ -1,15 +1,19 @@
 # Folio
 
-A calm, offline word processor for your own computer. Opens and saves Word (.docx) files and exports to PDF, HTML, Markdown and plain text. There are no accounts and no cloud, and nothing leaves your machine.
+A calm, offline word processor for your own computer. Opens and saves Word (.docx), OpenDocument (.odt) and Rich Text (.rtf) files, and exports to PDF, HTML, Markdown and plain text. There are no accounts and no cloud, and nothing leaves your machine.
 
-## What's in this first version
+## Features
 
 - **Writing first:** the page is the screen. A small toolbar appears when you select text (style, size, bold/italic/underline/strike, colours, highlight, link).
 - **`/` menu:** type `/` on an empty line to insert headings, lists, quotes, code, tables, images, page breaks, dividers or today's date.
 - **Command palette:** `Ctrl+K` (`⌘K` on a Mac) finds any command by name ("export pdf", "landscape", "merge cells").
 - **Side panels:** a live outline of your headings on the left. On the right are style chips, font, alignment, line spacing, table tools, page size, orientation and margins.
-- **Word files:** opens .docx with headings, fonts, colours, sizes, alignment, lists, tables (including merged cells), images, links, page breaks and page setup. Headers, footers and footnotes come across too. Anything it can't show yet (comments, shapes, charts) is listed in a banner when the file opens.
-- **Export:** PDF (matches the page on screen), .docx, .html, .md, .txt, and the lossless `.folio` format.
+- **Word files:** opens .docx with headings, fonts, colours, sizes, alignment, lists, tables (including merged cells), images, links, page breaks and page setup. Headers, footers and footnotes come across too. Comments and replies come across as well. Anything it can't show yet (shapes, charts) is listed in a banner when the file opens.
+- **Other formats:** opens and saves .odt (LibreOffice, Google Docs, Pages) and .rtf (WordPad, TextEdit), keeping headings, formatting, lists, tables, images, footnotes, headers and footers. Comments go out in both, and come back in from .odt.
+- **Export:** PDF (matches the page on screen), .docx, .odt, .rtf, .html, .md, .txt, and the lossless `.folio` format.
+- **Comments:** select text and press `Ctrl+Alt+M`. Threads have replies and can be resolved, and they round-trip through Word files.
+- **Version history:** every save keeps a version on your computer, and you can name versions, preview them and restore them (`Ctrl+Alt+Shift+H`).
+- **Templates:** `Ctrl+N` offers a blank page, letter, résumé, report, meeting notes, essay and memo.
 - **Safety:** autosave recovery copies every 5 seconds while you have unsaved changes, atomic saves, and a prompt before closing with unsaved work.
 - **Formatting toolbar:** one quiet row with style, font, size, bold/italic/underline/strike, super/subscript, text colour and highlight (with custom colours), change case, alignment, lists, indents and inserts. Hide it with `Ctrl+Shift+T`.
 - **Paragraphs:** left indent, first-line and hanging indents, space before/after, line spacing, and a format painter.
@@ -63,8 +67,9 @@ On a Mac, use ⌘ instead of Ctrl.
 - `src/App.tsx`: the app shell. `src/components/` holds the toolbar, `/` menu, palette, outline, inspector and find bar.
 - `src/lib/extensions.ts`: the editor schema (Tiptap / ProseMirror).
 - `src/lib/docxImport.ts` and `src/lib/docxExport.ts`: Word import and export.
+- `src/lib/odtImport.ts`, `odtExport.ts`, `rtfImport.ts`, `rtfExport.ts`: OpenDocument and Rich Text.
 - `src/lib/formats.ts`: .folio, HTML, Markdown and plain text.
 
-## Next up (v1)
+## Next up
 
-ODT and RTF export, comments, local version history, templates, and true page-by-page layout on screen. Page breaks already work in PDF and print.
+Track changes, equations, EPUB export, and true page-by-page layout on screen. Page breaks already work in PDF and print.

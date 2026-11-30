@@ -5,8 +5,10 @@
 
 import JSZip from 'jszip'
 import type { PageSetup } from './page'
+import type { Comments } from './formatting'
 
 export interface ImportResult {
+  comments: Comments
   html: string
   page: Partial<PageSetup>
   warnings: string[]
@@ -46,6 +48,9 @@ interface Ctx {
   numFmt: Map<string, string> // `${numId}:${ilvl}` → 'bullet' | 'decimal' | …
   images: Map<string, string>
   footnotes: Map<string, string>
+  comments: Comments
+  replyOf: Map<string, string> // reply comment id → parent id
+  openComments: string[]
   warn: Set<string>
 }
 
@@ -161,6 +166,50 @@ function runStyle(rPr: Element | undefined): { open: string; close: string } {
 
 const PAGE_BREAK = '\u0000PB\u0000'
 
+function wrapComments(ctx: Ctx, html: string) {
+  for (const id of ctx.openComments) html = `<span data-comment-id="${id}">${html}</span>`
+  return html
+}
+
+/** comments.xml (+ commentsExtended.xml for replies and resolved state) → threads. */
+async function loadComments(zip: JSZip, ctx: Ctx) {
+  const xml = await readText(zip, 'word/comments.xml')
+  if (!xml) return
+  const paraOf = new Map<string, string>() // comment id → its last paragraph's paraId
+  const raw: { id: string; author: string; date: string; text: string }[] = []
+  for (const c of descendants(parseXml(xml).documentElement, 'comment')) {
+    const id = attr(c, 'id')!
+    const paras = descendants(c, 'p')
+    const text = paras.map((p) => descendants(p, 't').map((t) => t.textContent).join('')).join('\n').trim()
+    const pid = paras.length ? attr(paras[paras.length - 1], 'paraId') : null
+    if (pid) paraOf.set(id, pid)
+    raw.push({ id, author: attr(c, 'author') || 'Unknown', date: attr(c, 'date') || new Date().toISOString(), text })
+  }
+  const parentByPara = new Map<string, string>()
+  const doneByPara = new Set<string>()
+  const ext = await readText(zip, 'word/commentsExtended.xml')
+  if (ext) {
+    for (const ce of descendants(parseXml(ext).documentElement, 'commentEx')) {
+      const pid = attr(ce, 'paraId')!
+      const parent = attr(ce, 'paraIdParent')
+      if (parent) parentByPara.set(pid, parent)
+      if (attr(ce, 'done') === '1') doneByPara.add(pid)
+    }
+  }
+  const idByPara = new Map([...paraOf.entries()].map(([id, pid]) => [pid, id]))
+  for (const r of raw) {
+    const pid = paraOf.get(r.id)
+    const parentPara = pid ? parentByPara.get(pid) : undefined
+    const parentId = parentPara ? idByPara.get(parentPara) : undefined
+    if (parentId) { ctx.replyOf.set(r.id, parentId); continue }
+    ctx.comments[`w${r.id}`] = { id: `w${r.id}`, author: r.author, date: r.date, text: r.text, replies: [], resolved: pid ? doneByPara.has(pid) : false }
+  }
+  for (const r of raw) {
+    const parent = ctx.replyOf.get(r.id)
+    if (parent && ctx.comments[`w${parent}`]) ctx.comments[`w${parent}`].replies.push({ id: `w${r.id}`, author: r.author, date: r.date, text: r.text })
+  }
+}
+
 /** Inline content of a paragraph. Page breaks come back as a marker that splits the paragraph. */
 async function inlines(ctx: Ctx, parent: Element): Promise<string> {
   let out = ''
@@ -193,7 +242,17 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
             ctx.warn.add('Shapes and text boxes were left out (not supported yet).')
           }
         }
-        if (text) out += open + text + close
+        if (text) out += wrapComments(ctx, open + text + close)
+        break
+      }
+      case 'commentRangeStart': {
+        const id = attr(el, 'id')!
+        if (ctx.comments[`w${id}`] && !ctx.replyOf.has(id)) ctx.openComments.push(`w${id}`)
+        break
+      }
+      case 'commentRangeEnd': {
+        const i = ctx.openComments.indexOf(`w${attr(el, 'id')}`)
+        if (i >= 0) ctx.openComments.splice(i, 1)
         break
       }
       case 'hyperlink': {
@@ -215,9 +274,6 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
       case 'oMath': case 'oMathPara':
         ctx.warn.add('Equations were imported as plain text.')
         out += esc(el.textContent || '')
-        break
-      case 'commentRangeStart':
-        ctx.warn.add('Comments were left out (coming in v1).')
         break
     }
   }
@@ -402,8 +458,12 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
     numFmt: await loadNumbering(zip),
     images: new Map(),
     footnotes: new Map(),
+    comments: {},
+    replyOf: new Map(),
+    openComments: [],
     warn: new Set(),
   }
+  await loadComments(zip, ctx)
   for (const [file, prefix, tagName] of [['word/footnotes.xml', 'f', 'footnote'], ['word/endnotes.xml', 'e', 'endnote']] as const) {
     const xml = await readText(zip, file)
     if (!xml) continue
@@ -455,5 +515,5 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
   if (descendants(bodyEl, 'instrText').some((t) => /TOC/.test(t.textContent || ''))) {
     ctx.warn.add('The table of contents was imported as plain text.')
   }
-  return { html, page, warnings: [...ctx.warn] }
+  return { html, page, comments: ctx.comments, warnings: [...ctx.warn] }
 }

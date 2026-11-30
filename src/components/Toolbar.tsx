@@ -98,6 +98,9 @@ export function Toolbar({ editor, app, painter, onPainter }: {
       <Btn title="Insert footnote" onClick={() => c().insertFootnote('').run()}>¹</Btn>
       <Btn title="Insert symbol" onClick={app.insertSymbol}>Ω</Btn>
       <Btn title={`Page break (${modKey}+Enter)`} onClick={() => c().setPageBreak().run()}>⤓</Btn>
+      <Sep />
+      <Btn title={`Comment (${modKey}+Alt+M)`} onClick={app.addComment}>💬</Btn>
+      <Btn title="Version history" onClick={app.showHistory}>🕘</Btn>
     </div>
   )
 }

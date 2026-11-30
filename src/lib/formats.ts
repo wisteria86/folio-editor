@@ -2,24 +2,26 @@
 import TurndownService from 'turndown'
 import type { JSONContent } from '@tiptap/react'
 import { normalizePage, pageDims, type PageSetup } from './page'
+import type { Comments } from './formatting'
 
 export interface FolioFile {
   format: 'folio'
   version: 1
   page: PageSetup
   content: JSONContent
+  comments?: Comments
   savedAt: string
 }
 
-export function toFolio(content: JSONContent, page: PageSetup): string {
-  const file: FolioFile = { format: 'folio', version: 1, page, content, savedAt: new Date().toISOString() }
+export function toFolio(content: JSONContent, page: PageSetup, comments: Comments = {}): string {
+  const file: FolioFile = { format: 'folio', version: 1, page, content, comments, savedAt: new Date().toISOString() }
   return JSON.stringify(file)
 }
 
-export function fromFolio(text: string): { content: JSONContent; page: PageSetup } {
+export function fromFolio(text: string): { content: JSONContent; page: PageSetup; comments: Comments } {
   const f = JSON.parse(text) as FolioFile
   if (f.format !== 'folio' || !f.content) throw new Error('This is not a Folio document.')
-  return { content: f.content, page: normalizePage(f.page) }
+  return { content: f.content, page: normalizePage(f.page), comments: f.comments || {} }
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
