@@ -220,7 +220,7 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
         const { open, close } = runStyle(kid(el, 'rPr'))
         let text = ''
         for (const c of kids(el)) {
-          if (c.localName === 't') text += esc(c.textContent || '')
+          if (c.localName === 't' || c.localName === 'delText') text += esc(c.textContent || '')
           else if (c.localName === 'tab') text += ' '
           else if (c.localName === 'br' || c.localName === 'cr') {
             if (attr(c, 'type') === 'page') { out += open + text + close + PAGE_BREAK; text = '' }
@@ -269,18 +269,22 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
         out += href && /^(https?:|mailto:)/i.test(href) ? `<a href="${esc(href)}">${inner}</a>` : inner
         break
       }
-      case 'ins': case 'smartTag': case 'customXml': case 'fldSimple': case 'bdo': case 'dir':
+      case 'ins': case 'del': {
+        // Word revisions stay as tracked changes.
+        const inner = await inlines(ctx, el)
+        if (!inner) break
+        const tag = el.localName
+        out += `<${tag} data-id="w${tag}${attr(el, 'id') || ''}" data-author="${esc(attr(el, 'author') || 'Unknown')}" data-date="${esc(attr(el, 'date') || '')}">${inner}</${tag}>`
+        break
+      }
+      case 'smartTag': case 'customXml': case 'fldSimple': case 'bdo': case 'dir':
         out += await inlines(ctx, el)
         break
       case 'sdt':
         out += await inlines(ctx, kid(el, 'sdtContent')!)
         break
-      case 'del': case 'moveFrom':
-        ctx.warn.add('Tracked changes were accepted: deleted text was dropped and inserted text kept.')
-        break
-      case 'oMath': case 'oMathPara':
-        ctx.warn.add('Equations were imported as plain text.')
-        out += esc(el.textContent || '')
+      case 'moveFrom':
+        ctx.warn.add('Moved text was kept in its new place only.')
         break
     }
   }

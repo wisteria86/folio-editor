@@ -6,6 +6,7 @@ import TextAlign from '@tiptap/extension-text-align'
 import { TableRow } from '@tiptap/extension-table'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { MATH_EXTENSIONS } from './math'
+import { TRACK_EXTENSIONS } from './track'
 import { COMMENT_EXTENSIONS, FORMATTING_EXTENSIONS, FormattedTable, FormattedTableCell, FormattedTableHeader, AlignedImage } from './formatting'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
@@ -123,6 +124,7 @@ export function buildExtensions() {
     ...FORMATTING_EXTENSIONS,
     ...COMMENT_EXTENSIONS(),
     ...MATH_EXTENSIONS(),
+    ...TRACK_EXTENSIONS(),
     Subscript,
     Superscript,
     PageBreak,

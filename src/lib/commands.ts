@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/react'
 import { modKey } from './platform'
+import { isTracking } from './track'
 
 export type ExportFormat = 'pdf' | 'docx' | 'odt' | 'rtf' | 'epub' | 'html' | 'md' | 'txt' | 'folio'
 
@@ -21,6 +22,7 @@ export interface AppActions {
   insertTable(): void
   insertSymbol(): void
   insertEquation(display?: boolean): void
+  showChanges(): void
   toggleToolbar(): void
   addPageNumbers(): void
   formatPainter(): void
@@ -62,6 +64,10 @@ export const COMMANDS: Command[] = [
   { id: 'task', title: 'Checklist', group: 'Blocks', keywords: 'todo task checkbox', shortcut: k('Mod+Shift+9'), slash: true, run: (e) => e.chain().focus().toggleTaskList().run() },
   { id: 'footnote', title: 'Footnote', group: 'Insert', keywords: 'note reference citation', shortcut: k('Mod+Alt+F'), slash: true, run: (e) => e.chain().focus().insertFootnote('').run() },
   { id: 'toc', title: 'Table of contents', group: 'Insert', keywords: 'toc contents index headings', slash: true, run: (e) => e.chain().focus().insertTableOfContents().run() },
+  { id: 'track-changes', title: 'Track changes on/off', group: 'Edit', keywords: 'suggest suggesting revisions redline markup', shortcut: k('Mod+Shift+E'), run: (e) => e.chain().focus().setTrackChanges(!isTracking(e.state)).run() },
+  { id: 'accept-all', title: 'Accept all changes', group: 'Edit', keywords: 'track revisions', run: (e) => e.chain().focus().acceptAllChanges().run() },
+  { id: 'reject-all', title: 'Reject all changes', group: 'Edit', keywords: 'track revisions', run: (e) => e.chain().focus().rejectAllChanges().run() },
+  { id: 'show-changes', title: 'Show tracked changes', group: 'Edit', keywords: 'track revisions list', run: (_e, a) => a.showChanges() },
   { id: 'equation', title: 'Equation', group: 'Insert', keywords: 'math formula latex fraction', shortcut: 'Alt+=', slash: true, run: (_e, a) => a.insertEquation(false) },
   { id: 'equation-block', title: 'Equation on its own line', group: 'Insert', keywords: 'math formula latex display block', slash: true, run: (_e, a) => a.insertEquation(true) },
   { id: 'symbol', title: 'Symbol…', group: 'Insert', keywords: 'special character copyright degree euro arrow', slash: true, run: (_e, a) => a.insertSymbol() },

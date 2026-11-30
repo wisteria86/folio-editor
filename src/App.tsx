@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
+import { getHTMLFromFragment, getText, getTextSerializersFromSchema } from '@tiptap/core'
+import { Node as PMNode } from '@tiptap/pm/model'
 import { buildExtensions } from './lib/extensions'
 import { COMMANDS, type AppActions, type ExportFormat } from './lib/commands'
 import { platform, desktop, base64ToBytes, modKey, type OpenedFile } from './lib/platform'
@@ -25,6 +27,8 @@ import 'katex/dist/katex.min.css'
 import { Footnotes } from './components/Footnotes'
 import type { Mark } from '@tiptap/pm/model'
 import { CommentsPanel } from './components/CommentsPanel'
+import { ChangesPanel } from './components/ChangesPanel'
+import { isTracking, listChanges, acceptAllJSON, hasChanges } from './lib/track'
 import { HistoryDialog, type VersionData } from './components/HistoryDialog'
 import { TemplateDialog } from './components/TemplateDialog'
 import { newId, type Comments } from './lib/formatting'
@@ -69,7 +73,7 @@ export default function App() {
   const footnoteClick = useRef<(pos: number) => void>(() => {})
   const [comments, setCommentsRaw] = useState<Comments>({})
   const [activeComment, setActiveComment] = useState<string | null>(null)
-  const [sideTab, setSideTab] = useState<'format' | 'comments'>('format')
+  const [sideTab, setSideTab] = useState<'format' | 'comments' | 'changes'>('format')
   const [author, setAuthor] = useState(() => localStorage.getItem('folio-author') || '')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
@@ -227,6 +231,7 @@ export default function App() {
   const loadContent = useCallback((content: string | object, next: DocMeta, nextPage?: Partial<PageSetup>, nextComments: Comments = {}) => {
     if (!editor) return
     loading.current = true
+    editor.commands.setTrackChanges(false)
     editor.commands.setContent(content as string, { emitUpdate: false })
     loading.current = false
     setCommentsRaw(nextComments)
@@ -296,14 +301,23 @@ export default function App() {
       if (format === 'pdf') return await platform.exportPdf(`${name}.pdf`, page.size)
       let data: string
       let encoding: 'utf8' | 'base64' = 'utf8'
-      if (format === 'docx') { data = await exportDocx(editor.getJSON(), page, name, comments); encoding = 'base64' }
-      else if (format === 'odt') { data = await exportOdt(editor.getJSON(), page, name, comments); encoding = 'base64' }
-      else if (format === 'epub') { data = await exportEpub(editor.getHTML(), name, author); encoding = 'base64' }
-      else if (format === 'rtf') data = await exportRtf(editor.getJSON(), page, name, comments)
-      else if (format === 'folio') data = toFolio(editor.getJSON(), page, comments)
-      else if (format === 'html') data = toHtmlPage(expandForExport(editor.getHTML()), name, page)
-      else if (format === 'md') data = toMarkdown(editor.getHTML())
-      else data = toPlainText(editor.getText({ blockSeparator: '\n\n' }))
+      // Word and .folio keep tracked changes; other formats get the text with every change accepted.
+      const json = editor.getJSON()
+      const tracked = hasChanges(json)
+      const finalJson = tracked ? acceptAllJSON(json) : json
+      const finalDoc = () => PMNode.fromJSON(editor.schema, finalJson)
+      const finalHtml = () => (tracked ? getHTMLFromFragment(finalDoc().content, editor.schema) : editor.getHTML())
+      const finalText = () => (tracked
+        ? getText(finalDoc(), { blockSeparator: '\n\n', textSerializers: getTextSerializersFromSchema(editor.schema) })
+        : editor.getText({ blockSeparator: '\n\n' }))
+      if (format === 'docx') { data = await exportDocx(json, page, name, comments); encoding = 'base64' }
+      else if (format === 'odt') { data = await exportOdt(finalJson, page, name, comments); encoding = 'base64' }
+      else if (format === 'epub') { data = await exportEpub(finalHtml(), name, author); encoding = 'base64' }
+      else if (format === 'rtf') data = await exportRtf(finalJson, page, name, comments)
+      else if (format === 'folio') data = toFolio(json, page, comments)
+      else if (format === 'html') data = toHtmlPage(expandForExport(finalHtml()), name, page)
+      else if (format === 'md') data = toMarkdown(finalHtml())
+      else data = toPlainText(finalText())
       return await platform.save({ path: opts.path, format, data, encoding, suggestedName: `${name}.${format}`, saveAs: opts.saveAs })
     } catch (err) {
       console.error(err)
@@ -371,6 +385,7 @@ export default function App() {
     },
     showHistory: () => setHistoryOpen(true),
     showComments: () => { setShowInspector(true); setSideTab('comments') },
+    showChanges: () => { setShowInspector(true); setSideTab('changes') },
     insertTable: () => setTableDialog(true),
     insertSymbol: () => setSymbolDialog(true),
     insertEquation: (display = false) => setMathEdit({ pos: null, latex: '', display }),
@@ -492,6 +507,11 @@ export default function App() {
     selector: ({ editor: e }) => e ? { words: e.storage.characterCount.words() as number, chars: e.storage.characterCount.characters() as number } : { words: 0, chars: 0 },
   }) || { words: 0, chars: 0 }
 
+  const { tracking, changeCount } = useEditorState({
+    editor,
+    selector: ({ editor: e }) => e ? { tracking: isTracking(e.state), changeCount: listChanges(e.state.doc).length } : { tracking: false, changeCount: 0 },
+  }) || { tracking: false, changeCount: 0 }
+
   // eslint-disable-next-line react-hooks/rules-of-hooks
   if (!editor) return null
 
@@ -590,9 +610,13 @@ export default function App() {
               <button role="tab" aria-selected={sideTab === 'comments'} className={sideTab === 'comments' ? 'on' : ''} onClick={() => setSideTab('comments')}>
                 Comments{Object.values(comments).filter((c) => !c.resolved).length ? ` (${Object.values(comments).filter((c) => !c.resolved).length})` : ''}
               </button>
+              <button role="tab" aria-selected={sideTab === 'changes'} className={sideTab === 'changes' ? 'on' : ''} onClick={() => setSideTab('changes')}>
+                Changes{changeCount ? ` (${changeCount})` : ''}
+              </button>
             </div>
             {sideTab === 'format'
               ? <Inspector editor={editor} page={page} onPage={(p) => { setPage(p); setDirty(true) }} pasteKeeps={pasteKeeps} onPasteKeeps={setPasteKeeps} />
+              : sideTab === 'changes' ? <ChangesPanel editor={editor} author={author} setAuthor={setAuthor} />
               : <CommentsPanel editor={editor} comments={comments} setComments={setComments} active={activeComment} setActive={setActiveComment} author={author} setAuthor={setAuthor} />}
           </div>
         )}
@@ -602,6 +626,7 @@ export default function App() {
         <span>{pageCount} {pageCount === 1 ? 'page' : 'pages'}</span>
         <span>{stats.words.toLocaleString()} words</span>
         <span>{stats.chars.toLocaleString()} characters</span>
+        {tracking && <button className="tracking-on" onClick={actions.showChanges} title="Your edits are being tracked">● Tracking changes</button>}
         <span className="spacer" />
         <button onClick={actions.toggleFocus}>{focus ? 'Exit focus mode' : 'Focus mode'}</button>
         <button onClick={actions.toggleTheme}>{theme === 'dark' ? 'Light' : 'Dark'}</button>
@@ -633,7 +658,7 @@ export default function App() {
           onSaveNamed={(label) => saveVersion(label, true)}
           onRestore={async (d, label) => {
             await saveVersion('Before restoring', false)
-            editor.chain().setContent(d.content).run() // undoable
+            editor.chain().setTrackChanges(false).setContent(d.content).run() // undoable
             setPage(normalizePage(d.page as Partial<PageSetup>))
             setCommentsRaw((d.comments as Comments) || {})
             setDirty(true)

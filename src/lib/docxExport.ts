@@ -7,7 +7,7 @@ import {
 import type { JSONContent } from '@tiptap/react'
 import { pageDims, type HeaderFooter, type PageSetup } from './page'
 import { headingsOf, type Comments } from './formatting'
-import { CommentRangeEnd, CommentRangeStart, CommentReference } from 'docx'
+import { CommentRangeEnd, CommentRangeStart, CommentReference, DeletedTextRun, InsertedTextRun } from 'docx'
 import JSZip from 'jszip'
 import { mml2omml } from 'mathml2omml'
 import { latexToMathml } from './math'
@@ -87,6 +87,7 @@ class Writer {
   }
   images = new Map<string, ImageInfo | null>()
   listInstance = 0
+  revId = 1000
   /** Equations, written as placeholders and swapped for OMML after packing. */
   math: { latex: string; display: boolean }[] = []
   mathRun(latex: string, display: boolean) {
@@ -133,7 +134,7 @@ class Writer {
       const style = has('textStyle')?.attrs || {}
       const hl = has('highlight')
       const code = base.code || !!has('code')
-      const run = new TextRun({
+      const runOpts = {
         text: n.text || '',
         bold: !!has('bold'),
         italics: !!has('italic'),
@@ -146,7 +147,12 @@ class Writer {
         font: code ? 'Consolas' : firstFont(style.fontFamily) || base.font,
         shading: hl ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(hl.attrs?.color) || 'FFF59D' } : undefined,
         style: has('link') ? 'Hyperlink' : undefined,
-      })
+      }
+      // Tracked changes become real Word revisions.
+      const ins = has('insertion')
+      const del = has('deletion')
+      const rev = (m: NonNullable<typeof ins>) => ({ id: this.revId++, author: m.attrs?.author || 'Unknown', date: m.attrs?.date || new Date().toISOString() })
+      const run = del ? new DeletedTextRun({ ...runOpts, ...rev(del) }) : ins ? new InsertedTextRun({ ...runOpts, ...rev(ins) }) : new TextRun(runOpts)
       const link = has('link')
       const cms = marks.filter((m) => m.type === 'comment' && this.commentIds.has(m.attrs?.commentId)).map((m) => m.attrs!.commentId as string)
       for (const id of cms) {

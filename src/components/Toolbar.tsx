@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
+import { isTracking } from '../lib/track'
 import { FONT_FAMILIES, FONT_SIZES } from '../lib/extensions'
 import { modKey } from '../lib/platform'
 import type { AppActions } from '../lib/commands'
@@ -26,6 +27,7 @@ export function Toolbar({ editor, app, painter, onPainter }: {
         align: (['left', 'center', 'right', 'justify'] as const).find((a) => e.isActive({ textAlign: a })) || 'left',
         ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), task: e.isActive('taskList'),
         canUndo: e.can().undo(), canRedo: e.can().redo(),
+        tracking: isTracking(e.state),
       }
     },
   })
@@ -101,6 +103,7 @@ export function Toolbar({ editor, app, painter, onPainter }: {
       <Btn title={`Page break (${modKey}+Enter)`} onClick={() => c().setPageBreak().run()}>⤓</Btn>
       <Sep />
       <Btn title={`Comment (${modKey}+Alt+M)`} onClick={app.addComment}>💬</Btn>
+      <Btn title={`Track changes (${modKey}+Shift+E)`} on={s.tracking} onClick={() => { c().setTrackChanges(!s.tracking).run(); if (!s.tracking) app.showChanges() }}>✎</Btn>
       <Btn title="Version history" onClick={app.showHistory}>🕘</Btn>
     </div>
   )

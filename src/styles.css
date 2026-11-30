@@ -439,3 +439,19 @@ button.primary:hover { filter: brightness(1.05); }
 .equation-examples::before { content: 'Examples:'; font-size: 12px; color: var(--ink-3); align-self: center; margin-right: 4px; }
 label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
 @media print { .doc .math-inline:hover, .doc .math-block:hover { background: none; } }
+
+/* ---- Track changes ---- */
+.tc-ins { color: #1a7f37; text-decoration: underline; text-decoration-color: #1a7f37; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
+.tc-del { color: #c62828; text-decoration: line-through; text-decoration-color: #c62828; }
+[data-theme="dark"] .tc-ins { color: #4ec27a; text-decoration-color: #4ec27a; }
+[data-theme="dark"] .tc-del { color: #ff7b72; text-decoration-color: #ff7b72; }
+.change-body { line-height: 1.5; margin: 4px 0; word-break: break-word; }
+.change-kind { font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .03em; margin-right: 4px; }
+.changes-all { display: flex; gap: 6px; }
+.changes-all button { flex: 1; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: var(--ink); }
+.changes-all button:hover { border-color: var(--accent); }
+label.switch { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+label.switch kbd { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.statusbar .tracking-on { color: #1a7f37; font-weight: 500; }
+.side-tabs button { white-space: nowrap; font-size: 13px; padding: 0 4px; }
+.author span { white-space: nowrap; }

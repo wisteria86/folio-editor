@@ -10,9 +10,11 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 - **Side panels:** a live outline of your headings on the left. On the right are style chips, font, alignment, line spacing, table tools, page size, orientation and margins.
 - **Word files:** opens .docx with headings, fonts, colours, sizes, alignment, lists, tables (including merged cells), images, links, page breaks and page setup. Headers, footers and footnotes come across too. Comments and replies come across as well. Anything it can't show yet (shapes, charts) is listed in a banner when the file opens.
 - **Other formats:** opens and saves .odt (LibreOffice, Google Docs, Pages) and .rtf (WordPad, TextEdit), keeping headings, formatting, lists, tables, images, footnotes, headers and footers. Comments go out in both, and come back in from .odt.
-- **Export:** PDF (matches the page on screen), .docx, .odt, .rtf, .html, .md, .txt, and the lossless `.folio` format.
+- **Export:** PDF (matches the page on screen), .docx, .odt, .rtf, .epub (e-book, one chapter per Heading 1), .html, .md, .txt, and the lossless `.folio` format.
 - **Comments:** select text and press `Ctrl+Alt+M`. Threads have replies and can be resolved, and they round-trip through Word files.
 - **Version history:** every save keeps a version on your computer, and you can name versions, preview them and restore them (`Ctrl+Alt+Shift+H`).
+- **Track changes:** `Ctrl+Shift+E` turns on suggesting. New text is underlined in green and deleted text is struck through in red, and each change can be accepted or rejected from the Changes tab. Word files keep them as real revisions in both directions; other formats get the text with changes accepted.
+- **Equations:** `Alt+=` (or type `$x^2$`) opens an equation editor with a live preview. Equations are real equations in Word and LibreOffice, MathML in web pages and e-books, and `$…$` in Markdown.
 - **Templates:** `Ctrl+N` offers a blank page, letter, résumé, report, meeting notes, essay and memo.
 - **Safety:** autosave recovery copies every 5 seconds while you have unsaved changes, atomic saves, and a prompt before closing with unsaved work.
 - **Formatting toolbar:** one quiet row with style, font, size, bold/italic/underline/strike, super/subscript, text colour and highlight (with custom colours), change case, alignment, lists, indents and inserts. Hide it with `Ctrl+Shift+T`.
@@ -72,4 +74,4 @@ On a Mac, use ⌘ instead of Ctrl.
 
 ## Next up
 
-Track changes, equations, EPUB export, and true page-by-page layout on screen. Page breaks already work in PDF and print.
+True page-by-page layout on screen. Page breaks already work in PDF and print.
