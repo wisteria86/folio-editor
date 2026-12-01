@@ -1,6 +1,7 @@
 // A compact, single-row ribbon: Home, Insert, Design, Layout, References, Review, View and
 // Add-ons, plus Table, Picture, Shape and Text box tabs that appear when one is selected.
 // The everyday commands sit in the row; everything else lives one click away in a menu.
+import { fieldsIn } from '../lib/merge'
 import { useEffect, useRef, useState } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import {
@@ -12,7 +13,8 @@ import {
   Ruler, Scissors, Search, Settings2, Shapes, Sigma, SpellCheck, Square, SquareDashed, Stamp, Strikethrough, Subscript,
   Superscript, Table, Tag, TextCursorInput, Trash2, Type, Underline, Undo2, WrapText, X, ZoomIn, ZoomOut, ArrowDownToLine,
   Redo2, Rows3, Columns3, TableCellsMerge, TableCellsSplit, AlignVerticalJustifyCenter, BetweenHorizontalStart, MoveHorizontal,
-  SquareRoundCorner, Sparkles, LetterText, Link2, Text, ALargeSmall, Droplet,
+  SquareRoundCorner, Sparkles, Wand2, Volume2, LetterText, Link2, Text, ALargeSmall, Droplet,
+  Braces, Sheet,
 } from 'lucide-react'
 import { isTracking } from '../lib/track'
 import { modKey } from '../lib/platform'
@@ -208,7 +210,7 @@ function HomeTab({ editor, app, painter, fonts, docStyles, openDialog, newStyleF
       const p = e.state.selection.$from.parent
       const level = p.type.name === 'heading' ? p.attrs.level : 0
       return {
-        font: (ts.fontFamily as string) || '', size: ((ts.fontSize as string) || '').replace('pt', ''),
+        font: (ts.fontFamily as string) || '', size: ((ts.fontSize as string) || '').replace('pt', '').replace(/\.0+$/, ''),
         color: (ts.color as string) || null, hl: (e.getAttributes('highlight').color as string) || null, shading: (ts.shading as string) || null,
         bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'),
         ulVariant: (e.getAttributes('underline').variant as string) || 'single',
@@ -544,6 +546,22 @@ function InsertTab({ editor, app, openDialog, page, setPage }: RibbonProps) {
           )}
         </Menu>
       </G>
+      <G label="Fields">
+        <Menu title="Fill-in fields and mail merge. Tip: type {{Name}} to make a field." label="Fields" icon={<Braces />} width={250}>
+          {(close) => {
+            const names = fieldsIn(editor.state.doc)
+            return (
+              <>
+                {names.length > 0 && <MenuLabel>Insert a field</MenuLabel>}
+                {names.slice(0, 8).map((n) => <Item key={n} icon={<Braces />} onClick={() => { c().insertField(n).run(); close() }}>«{n}»</Item>)}
+                {names.length > 0 && <MenuSep />}
+                <Item icon={<TextCursorInput />} onClick={() => { close(); app.fillFields() }}>New field or fill in…</Item>
+                <Item icon={<Sheet />} onClick={() => { close(); app.mailMerge() }}>Mail merge from a spreadsheet…</Item>
+              </>
+            )
+          }}
+        </Menu>
+      </G>
       <G label="Symbols">
         <B title="Equation (Alt+=)" label="Equation" onClick={() => app.insertEquation(false)} icon={<Sigma />} />
         <B title="Symbol" label="Symbol" onClick={app.insertSymbol} icon={<Omega />} />
@@ -781,6 +799,8 @@ function ReviewTab({ editor, app, openDialog }: RibbonProps) {
       <G label="Proofing">
         <B title="Underline misspelled words" label="Spelling" on={spell} onClick={() => { editor.view.dom.setAttribute('spellcheck', String(!spell)); setSpell(!spell) }} icon={<SpellCheck />} />
         <B title="Word count" label="Word count" onClick={count} icon={<Text />} />
+        <B title="Check the document for messy formatting and small mistakes" label="Check document" onClick={app.showCheck} icon={<Wand2 />} />
+        <B title="Read aloud from the cursor, with your computer's voices" label="Read aloud" onClick={app.readAloud} icon={<Volume2 />} />
       </G>
       <G label="Comments">
         <B title={`New comment (${modKey}+Alt+M)`} label="New comment" onClick={app.addComment} icon={<MessageSquarePlus />} />
@@ -876,7 +896,7 @@ function TableTab({ editor }: RibbonProps) {
       for (let d = $f.depth; d > 0; d--) if (['tableCell', 'tableHeader'].includes($f.node(d).type.name)) { col = $f.index(d - 1); break }
       let header = false
       for (let d = $f.depth; d > 0; d--) if ($f.node(d).type.name === 'table') { header = $f.node(d).firstChild?.firstChild?.type.name === 'tableHeader'; break }
-      return { style: (a.tableStyle as string) || '', banded: !!a.banded, borders: (a.borders as string) || 'all', borderColor: (a.borderColor as string) || null, align: (a.tableAlign as string) || 'left', cellBg: (cell.background as string) || null, valign: (cell.verticalAlign as string) || 'top', col, header }
+      return { style: (a.tableStyle as string) || '', banded: !!a.banded, borders: (a.borders as string) || 'all', borderColor: (a.borderColor as string) || null, align: (a.tableAlign as string) || 'left', cellBg: (cell.background as string) || null, valign: (cell.verticalAlign as string) || 'top', col, header, formula: (cell.formula as string) || '' }
     },
   })
   const cur = TABLE_STYLES.find((s) => s.id === t.style)
@@ -950,10 +970,35 @@ function TableTab({ editor }: RibbonProps) {
             </>
           )}
         </Menu>
+        <Menu title="Formula: sums, averages and more, kept up to date" label="Formula" icon={<Sigma />} on={!!t.formula} width={260}>
+          {(close) => (
+            <>
+              <MenuLabel>Insert a live formula in this cell</MenuLabel>
+              {[['SUM(ABOVE)', 'Sum of the cells above'], ['SUM(LEFT)', 'Sum of the cells to the left'], ['AVERAGE(ABOVE)', 'Average of the cells above'], ['COUNT(ABOVE)', 'Count the numbers above'], ['MIN(ABOVE)', 'Smallest above'], ['MAX(ABOVE)', 'Largest above']].map(([f, l]) => (
+                <Item key={f} on={t.formula === f} hint={f} onClick={() => { c().setCellFormula(f).run(); close() }}>{l}</Item>
+              ))}
+              <MenuSep />
+              <FormulaField initial={t.formula || ''} onApply={(f) => { c().setCellFormula(f || null).run(); close() }} />
+              {t.formula && <Item icon={<X />} onClick={() => { c().setCellFormula(null).run(); close() }}>Remove formula (keep the number)</Item>}
+            </>
+          )}
+        </Menu>
         <B title="Sort A to Z by this column" onClick={() => c().sortTable(t.col, false).run()} icon={<ArrowDownAZ />} />
         <B title="Sort Z to A by this column" onClick={() => c().sortTable(t.col, true).run()} icon={<ArrowUpAZ />} />
       </G>
     </>
+  )
+}
+
+function FormulaField({ initial, onApply }: { initial: string; onApply: (f: string) => void }) {
+  const [v, setV] = useState(initial)
+  return (
+    <div className="formula-field">
+      <span>=</span>
+      <input value={v} placeholder="e.g. B2*C2 or SUM(B2:B6)*1.2" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onApply(v) }} aria-label="Custom formula" />
+      <button onClick={() => onApply(v)}>Apply</button>
+      <p className="muted small">Columns are A, B, C…, rows 1, 2, 3…. Functions: SUM, AVERAGE, COUNT, MIN, MAX, PRODUCT, ROUND. Use ABOVE, LEFT, BELOW or RIGHT for whole runs of cells.</p>
+    </div>
   )
 }
 

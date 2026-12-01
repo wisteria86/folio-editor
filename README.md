@@ -26,6 +26,20 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 - **Footnotes:** `Ctrl+Alt+F` inserts one, and you type the note right under the text. They renumber themselves, and they are real footnotes in Word files.
 - **Also:** an automatic table of contents, a symbol picker, image resizing and alignment with alt text, Legal paper size, find and replace (with regex), focus mode, dark theme, zoom, spell check with right-click suggestions, drag-and-drop for images and documents, and clean paste (pasted text takes your document's style; there's a toggle to keep the source formatting).
 
+### New in 1.2
+
+- **Open and edit PDFs.** Folio rebuilds a PDF's text as editable paragraphs, headings, lists, tables and pictures, and drops repeated headers, footers and page numbers. Scanned PDFs come in as page pictures.
+- **Paste that doesn't break.** Pasting from Word, Google Docs, web pages, PDFs and e-mail keeps headings, lists (with nesting), tables, highlights and links, and cleans up the junk. A chip after each paste switches between keeping the source formatting, matching this document, or text only.
+- **Document checker.** Finds double spaces, repeated words, skipped heading levels, fake headings, mixed fonts, broken cross-references, pictures without alt text and more. Fix one, or fix them all.
+- **Fill-in fields and mail merge.** Type `{{Name}}` to make a field. Fill fields in once, or merge with a CSV or rows pasted from Excel or Google Sheets into one document (a page each) or a file per row.
+- **Library.** Every document in the folders you choose, plus recent files, with full-text search inside them and pins.
+- **Drag sections in the outline.** Moving a heading moves its whole section.
+- **Read aloud** with the sentence highlighted, speed and voice controls.
+- **Table maths.** Formulas in table cells (`=SUM(ABOVE)`, `=B2*C2`) that recalculate, and an inline calculator: type `12*4.5=` and the answer appears.
+- **Writing goals.** Word goal per document, words written today, a focus timer and readability (score, grade, long sentences, reading time).
+- **Compare versions** side by side or inline, word by word.
+- Fixes: pictures no longer spill across page gaps or make pages jump; wrapped pictures really wrap; resize handles show only on the picture you're working with.
+
 ### New in 1.1
 
 - **Ribbon:** one tidy row per tab (Home, Insert, Design, Layout, References, Review, View and Add-ons), with less-used options in dropdowns. Table, Picture, Shape and Text box tabs appear when you select one of those. Hide it with the arrow at the right, or double-click a tab. On narrow windows it wraps to a second row.

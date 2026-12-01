@@ -23,6 +23,11 @@ export interface AppActions {
   insertSymbol(): void
   insertEquation(display?: boolean): void
   showChanges(): void
+  showCheck(): void
+  readAloud(): void
+  fillFields(): void
+  mailMerge(): void
+  library(): void
   toggleToolbar(): void
   addPageNumbers(): void
   formatPainter(): void
@@ -67,6 +72,12 @@ export const COMMANDS: Command[] = [
   { id: 'track-changes', title: 'Track changes on/off', group: 'Edit', keywords: 'suggest suggesting revisions redline markup', shortcut: k('Mod+Shift+E'), run: (e) => e.chain().focus().setTrackChanges(!isTracking(e.state)).run() },
   { id: 'accept-all', title: 'Accept all changes', group: 'Edit', keywords: 'track revisions', run: (e) => e.chain().focus().acceptAllChanges().run() },
   { id: 'reject-all', title: 'Reject all changes', group: 'Edit', keywords: 'track revisions', run: (e) => e.chain().focus().rejectAllChanges().run() },
+  { id: 'read-aloud', title: 'Read aloud', group: 'Edit', keywords: 'speak voice listen tts proofread', run: (_e, a) => a.readAloud() },
+  { id: 'library', title: 'Library: find and search all documents', group: 'File', keywords: 'home recent files folders search open documents', run: (_e, a) => a.library() },
+  { id: 'fill-fields', title: 'Fill in fields', group: 'Edit', keywords: 'template form placeholder {{ variables answers', run: (_e, a) => a.fillFields() },
+  { id: 'mail-merge', title: 'Mail merge from a spreadsheet', group: 'File', keywords: 'csv excel letters labels certificates batch fields', run: (_e, a) => a.mailMerge() },
+  { id: 'insert-field', title: 'Field (fill-in blank)', group: 'Insert', keywords: 'merge placeholder variable {{', slash: true, run: (_e, a) => a.fillFields() },
+  { id: 'check-document', title: 'Check document for formatting problems', group: 'Edit', keywords: 'checker lint tidy clean fix spaces headings fonts consistency', run: (_e, a) => a.showCheck() },
   { id: 'show-changes', title: 'Show tracked changes', group: 'Edit', keywords: 'track revisions list', run: (_e, a) => a.showChanges() },
   { id: 'equation', title: 'Equation', group: 'Insert', keywords: 'math formula latex fraction', shortcut: 'Alt+=', slash: true, run: (_e, a) => a.insertEquation(false) },
   { id: 'equation-block', title: 'Equation on its own line', group: 'Insert', keywords: 'math formula latex display block', slash: true, run: (_e, a) => a.insertEquation(true) },

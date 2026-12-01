@@ -79,12 +79,28 @@ export function paperFromMm(w: number, h: number): { size: PaperSize; landscape:
 export const MM_TO_PX = 96 / 25.4
 
 export function normalizePage(p: Partial<PageSetup> | undefined): PageSetup {
-  return {
+  const out: PageSetup = {
     ...DEFAULT_PAGE,
     ...p,
     header: { ...DEFAULT_PAGE.header, ...p?.header },
     footer: { ...DEFAULT_PAGE.footer, ...p?.footer },
   }
+  // Margins that leave too little room for text (a bad file, a typo) would make
+  // every page overflow forever; keep at least 4 cm of text width and height.
+  const d = pageDims(out)
+  const m = marginsOf(out)
+  const fit = (a: number, b: number, total: number) => {
+    a = Number.isFinite(a) ? Math.max(0, a) : 2.5
+    b = Number.isFinite(b) ? Math.max(0, b) : 2.5
+    const room = total / 10 - 4
+    if (a + b <= room) return [a, b]
+    const k = Math.max(0, room) / (a + b)
+    return [Math.round(a * k * 100) / 100, Math.round(b * k * 100) / 100]
+  }
+  const [left, right] = fit(m.left, m.right, d.w)
+  const [top, bottom] = fit(m.top, m.bottom, d.h)
+  if (out.margins || left !== m.left || right !== m.right || top !== m.top || bottom !== m.bottom) out.margins = { top, right, bottom, left }
+  return out
 }
 
 /** Fill header/footer tokens for on-screen display. */

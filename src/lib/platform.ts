@@ -33,6 +33,10 @@ export interface VersionEntry {
   words: number
 }
 
+export interface ManyFile { name: string; data: string; encoding: 'utf8' | 'base64' }
+
+export interface LibraryEntry { path: string; name: string; ext: string; size: number; mtime: number; folder: string }
+
 interface FolioBridge {
   isDesktop: true
   platform: string
@@ -44,6 +48,10 @@ interface FolioBridge {
   print(): Promise<{ ok: boolean }>
   recent(): Promise<string[]>
   reveal(p: string): Promise<void>
+  saveMany(files: ManyFile[]): Promise<{ dir: string; written: number } | null>
+  libraryPickFolder(): Promise<string | null>
+  libraryScan(folders: string[]): Promise<LibraryEntry[]>
+  libraryRead(p: string): Promise<OpenedFile>
   writeRecovery(s: RecoverySnapshot): Promise<void>
   readRecovery(): Promise<RecoverySnapshot | null>
   clearRecovery(): Promise<void>
@@ -95,12 +103,12 @@ export const platform = {
     return new Promise((resolve) => {
       const input = document.createElement('input')
       input.type = 'file'
-      input.accept = '.docx,.odt,.rtf,.folio,.html,.htm,.md,.markdown,.txt'
+      input.accept = '.docx,.odt,.pdf,.rtf,.folio,.html,.htm,.md,.markdown,.txt'
       input.onchange = async () => {
         const f = input.files?.[0]
         if (!f) return resolve(null)
         const ext = f.name.split('.').pop()!.toLowerCase()
-        if (ext === 'docx' || ext === 'odt') resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
+        if (ext === 'docx' || ext === 'odt' || ext === 'pdf') resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
         else resolve({ name: f.name, ext, text: await f.text() })
       }
       input.click()
@@ -112,6 +120,17 @@ export const platform = {
     const bytes = o.encoding === 'base64' ? base64ToBytes(o.data) : new TextEncoder().encode(o.data)
     download(o.suggestedName, new Blob([bytes as BlobPart]))
     return { path: '', name: o.suggestedName }
+  },
+
+  /** Saves several files at once: into one chosen folder on desktop, as downloads in a browser. */
+  async saveMany(files: ManyFile[]) {
+    if (desktop) return desktop.saveMany(files)
+    for (const f of files) {
+      const bytes = f.encoding === 'base64' ? base64ToBytes(f.data) : new TextEncoder().encode(f.data)
+      download(f.name, new Blob([bytes as BlobPart]))
+      await new Promise((r) => setTimeout(r, 250)) // browsers drop rapid-fire downloads
+    }
+    return { dir: '', written: files.length }
   },
 
   async exportPdf(suggestedName: string, pageSize: string) {

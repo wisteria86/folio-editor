@@ -84,13 +84,27 @@ function lineRects(el: HTMLElement) {
   return tops.sort((a, b) => a.top - b.top)
 }
 
+// Layouts tried since the document last changed. Text wrapping around a floated picture can
+// flip between two layouts forever (a push changes the wrap, which undoes the push); when a
+// layout comes back, we keep the current one instead of flickering.
+const tried = new WeakMap<EditorView, { doc: PMNode; geom: PageGeom | null; specs: Set<string>; settles: number }>()
+
 function layout(view: EditorView) {
   const geom = pageLayout.geom
   const current = key.getState(view.state)!
+  let memo = tried.get(view)
+  if (!memo || memo.doc !== view.state.doc || memo.geom !== geom) {
+    memo = { doc: view.state.doc, geom, specs: new Set(), settles: 0 }
+    tried.set(view, memo)
+  }
+  const m = memo
   const dispatch = (decos: Decoration[], spec: string) => {
     if (spec === current.spec) return
+    if (m.specs.has(spec) || m.specs.size > 12) return // seen it already: settle on what's on screen
+    m.specs.add(spec)
     view.dispatch(view.state.tr.setMeta(key, { decos, spec }).setMeta('addToHistory', false))
   }
+  if (current.spec) m.specs.add(current.spec)
   if (!geom) { dispatch([], 'off'); return }
   const { h, mt, mb, gap } = geom
   const pitch = h + gap
@@ -114,6 +128,24 @@ function layout(view: EditorView) {
   for (const u of units(view.state.doc)) {
     const el = view.nodeDOM(u.pos)
     if (!(el instanceof HTMLElement)) continue
+    // A wrapped (floating) picture sits outside the flow: move it alone, and nothing below it.
+    if (u.kind === 'block' && getComputedStyle(el).float !== 'none') {
+      const ownPush = parseFloat(el.dataset.pgExtra || '0')
+      const fr = el.getBoundingClientRect()
+      const fy = mt + Y(fr.top) - ownPush - applied + added
+      const fh = fr.height / s
+      const fp = Math.floor(fy / pitch)
+      const fBottom = fp * pitch + h - mb
+      let fpush = 0
+      if (fy < fp * pitch + mt) fpush = fp * pitch + mt - fy
+      else if (fy + fh > fBottom + 0.5 && fh <= body) fpush = (fp + 1) * pitch + mt - fy
+      if (fpush > 0.5) {
+        decos.push(Decoration.node(u.pos, u.pos + u.node.nodeSize, { class: 'pg-push-float', style: `--pg-float: ${fpush.toFixed(1)}px`, 'data-pg-extra': fpush.toFixed(1) }))
+        spec.push(`f${u.pos}:${fpush.toFixed(0)}`)
+      }
+      lastBottom = Math.max(lastBottom, fy + fpush + fh)
+      continue
+    }
     const pushEl = u.pushPos === u.pos ? el : view.nodeDOM(u.pushPos)
     // A row's push is padding inside it (it grows); a block's push is a margin above it (it moves).
     const own = u.kind === 'row' ? parseFloat(el.dataset.pgExtra || '0') : 0

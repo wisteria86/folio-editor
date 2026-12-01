@@ -13,7 +13,7 @@ let pendingOpenPath = null // a file passed on the command line or by the OS
 let allowClose = false
 
 const OPEN_FILTERS = [
-  { name: 'Documents', extensions: ['docx', 'odt', 'rtf', 'folio', 'html', 'htm', 'md', 'markdown', 'txt'] },
+  { name: 'Documents', extensions: ['docx', 'odt', 'pdf', 'rtf', 'folio', 'html', 'htm', 'md', 'markdown', 'txt'] },
   { name: 'All files', extensions: ['*'] },
 ]
 
@@ -41,12 +41,12 @@ async function addRecent(filePath) {
   app.addRecentDocument(filePath)
 }
 
-async function readDocFile(filePath) {
+async function readDocFile(filePath, remember = true) {
   const ext = path.extname(filePath).slice(1).toLowerCase()
   const data = await fs.readFile(filePath)
-  await addRecent(filePath)
+  if (remember) await addRecent(filePath)
   // Binary formats travel as base64; text formats as utf8 strings.
-  if (ext === 'docx' || ext === 'odt') return { path: filePath, name: path.basename(filePath), ext, base64: data.toString('base64') }
+  if (ext === 'docx' || ext === 'odt' || ext === 'pdf') return { path: filePath, name: path.basename(filePath), ext, base64: data.toString('base64') }
   return { path: filePath, name: path.basename(filePath), ext, text: data.toString('utf8') }
 }
 
@@ -221,6 +221,65 @@ ipcMain.handle('file:print', async () => new Promise((resolve) => {
 }))
 
 ipcMain.handle('file:recent', async () => readJson(recentFile(), []))
+
+// Mail merge: choose a folder once, then write every file into it without overwriting.
+ipcMain.handle('file:save-many', async (_e, files) => {
+  const res = await dialog.showOpenDialog(win, { title: 'Choose a folder for the merged files', properties: ['openDirectory', 'createDirectory'] })
+  if (res.canceled || !res.filePaths[0]) return null
+  const dir = res.filePaths[0]
+  let written = 0
+  for (const f of files) {
+    const ext = path.extname(f.name)
+    const stem = path.basename(f.name, ext)
+    let target = path.join(dir, path.basename(f.name))
+    for (let n = 2; await fs.access(target).then(() => true, () => false); n++) target = path.join(dir, `${stem} (${n})${ext}`)
+    await fs.writeFile(target, f.encoding === 'base64' ? Buffer.from(f.data, 'base64') : Buffer.from(f.data, 'utf8'))
+    written++
+  }
+  return { dir, written }
+})
+
+// Library: folders the user chose, scanned for documents.
+const DOC_EXTS = new Set(['docx', 'odt', 'pdf', 'rtf', 'folio', 'md', 'markdown', 'txt', 'html', 'htm'])
+const SKIP_DIRS = new Set(['node_modules', 'AppData', '$RECYCLE.BIN', 'System Volume Information', 'Library'])
+
+ipcMain.handle('library:pick-folder', async () => {
+  const res = await dialog.showOpenDialog(win, { title: 'Add a folder to your library', properties: ['openDirectory'] })
+  return res.canceled ? null : res.filePaths[0] || null
+})
+
+ipcMain.handle('library:scan', async (_e, folders) => {
+  const out = []
+  async function walk(dir, depth) {
+    if (out.length >= 3000 || depth > 6) return
+    let entries = []
+    try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch { return }
+    for (const ent of entries) {
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$')) continue
+      const full = path.join(dir, ent.name)
+      if (ent.isDirectory()) { if (!SKIP_DIRS.has(ent.name)) await walk(full, depth + 1); continue }
+      const ext = path.extname(ent.name).slice(1).toLowerCase()
+      if (!DOC_EXTS.has(ext)) continue
+      try {
+        const st = await fs.stat(full)
+        out.push({ path: full, name: ent.name, ext, size: st.size, mtime: st.mtimeMs, folder: dir })
+      } catch { /* vanished */ }
+    }
+  }
+  for (const f of folders || []) await walk(f, 0)
+  // Recent files outside the chosen folders still belong in the library.
+  for (const p of await readJson(recentFile(), [])) {
+    if (out.some((e) => e.path === p)) continue
+    try {
+      const st = await fs.stat(p)
+      out.push({ path: p, name: path.basename(p), ext: path.extname(p).slice(1).toLowerCase(), size: st.size, mtime: st.mtimeMs, folder: path.dirname(p) })
+    } catch { /* moved or deleted */ }
+  }
+  return out
+})
+
+// Read without touching the recent list (used to index text for search).
+ipcMain.handle('library:read', async (_e, p) => readDocFile(p, false))
 
 ipcMain.handle('file:reveal', async (_e, p) => shell.showItemInFolder(p))
 

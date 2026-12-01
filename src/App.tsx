@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
+import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react'
 import { getHTMLFromFragment, getText, getTextSerializersFromSchema } from '@tiptap/core'
 import { Node as PMNode } from '@tiptap/pm/model'
 import { buildExtensions } from './lib/extensions'
@@ -15,13 +15,21 @@ import { exportEpub } from './lib/epubExport'
 import { importRtf } from './lib/rtfImport'
 import { cleanHtml, expandForExport, fromFolio, markdownToHtml, textToHtml, toFolio, toHtmlPage, toMarkdown, toPlainText } from './lib/formats'
 import { WELCOME_HTML } from './lib/welcome'
+import { fieldsToText } from './lib/merge'
+import { rememberDoc, storedDoc, type LibraryEntry } from './lib/library'
+import { Library } from './components/Library'
+import { MergeDialog, type ManyFormat } from './components/MergeDialog'
 import { CommandPalette } from './components/CommandPalette'
 import { SlashMenu, type SlashHandle, type SlashState } from './components/SlashMenu'
 import { BubbleToolbar } from './components/BubbleToolbar'
 import { Outline } from './components/Outline'
 import { Inspector } from './components/Inspector'
 import { FindBar } from './components/FindBar'
-import { ChevronDown, Download, FolderOpen, Focus, Minus, Moon, PanelLeft, PanelRight, Plus, Save, Search, Sun, X } from 'lucide-react'
+import { ChevronDown, Download, FolderOpen, LibraryBig, Focus, Minus, Moon, PanelLeft, PanelRight, Plus, Save, Search, Sun, X } from 'lucide-react'
+import { CheckPanel } from './components/CheckPanel'
+import { PasteOptions } from './components/PasteOptions'
+import { ReadAloudBar } from './components/ReadAloudBar'
+import { WritingStats } from './components/WritingStats'
 import { UndoRedo, Ribbon, type DialogReq } from './components/Ribbon'
 import { FontDialog, ParagraphDialog, StyleDialog, ManageStylesDialog, PageSetupDialog, MediaDialog, BookmarkDialog, CrossRefDialog, AskDialog, ShowDialog, useFonts, applyStyle as applyStyleTo, styleFromSelection, saveStyle } from './components/FormatDialogs'
 import { AddonsDialog } from './components/AddonsDialog'
@@ -96,7 +104,8 @@ export default function App() {
   const [recovery, setRecovery] = useState<{ savedAt: number; name: string; doc: unknown } | null>(null)
   const [linkOpen, setLinkOpen] = useState<string | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
-  const [pasteKeeps, setPasteKeeps] = useState(false)
+  const [reading, setReading] = useState(false)
+  const [pasteKeeps, setPasteKeeps] = useState(() => localStorage.getItem('folio-paste') !== 'match')
   const [pageCount, setPageCount] = useState(1)
   const [showToolbar, setShowToolbar] = useState(() => localStorage.getItem('folio-toolbar') !== 'off')
   const [tableDialog, setTableDialog] = useState(false)
@@ -112,9 +121,11 @@ export default function App() {
   const footnoteClick = useRef<(pos: number) => void>(() => {})
   const [comments, setCommentsRaw] = useState<Comments>({})
   const [activeComment, setActiveComment] = useState<string | null>(null)
-  const [sideTab, setSideTab] = useState<'format' | 'comments' | 'changes'>('format')
+  const [sideTab, setSideTab] = useState<'format' | 'comments' | 'changes' | 'check'>('format')
   const [author, setAuthor] = useState(() => localStorage.getItem('folio-author') || '')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [mergeOpen, setMergeOpen] = useState<'fill' | 'merge' | null>(null)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const commentClick = useRef<(id: string) => void>(() => {})
   const setComments = useCallback((fn: (c: Comments) => Comments) => { setCommentsRaw(fn); setDirty(true) }, [])
@@ -152,7 +163,7 @@ export default function App() {
         const files = Array.from(event.dataTransfer?.files || [])
         if (!files.length) return false
         const imgs = files.filter((f) => f.type.startsWith('image/'))
-        const docs = files.filter((f) => /\.(docx|odt|rtf|folio|md|markdown|txt|html?)$/i.test(f.name))
+        const docs = files.filter((f) => /\.(docx|odt|pdf|rtf|folio|md|markdown|txt|html?)$/i.test(f.name))
         if (docs.length) { event.preventDefault(); void openFileRef.current?.(docs[0]); return true }
         if (!imgs.length) return false
         event.preventDefault()
@@ -262,7 +273,7 @@ export default function App() {
     style.textContent = stylesheetCss(docStyles) + tableStylesCss() + LIST_CSS
   }, [docStyles])
 
-  useEffect(() => { editor?.commands.setPasteKeepsFormatting(pasteKeeps) }, [editor, pasteKeeps])
+  useEffect(() => { editor?.commands.setPasteKeepsFormatting(pasteKeeps); localStorage.setItem('folio-paste', pasteKeeps ? 'keep' : 'match') }, [editor, pasteKeeps])
 
   useEffect(() => {
     const t = `${meta.name}${dirty ? ' •' : ''} — Folio`
@@ -297,6 +308,14 @@ export default function App() {
         loadContent(res.html, { name: f.name, path: f.path || null, format: 'docx' }, res.page, res.comments, res.styles)
         if (res.warnings.length) setWarnings(res.warnings)
         else toast(`Opened ${f.name}`, 'ok')
+      } else if (f.ext === 'pdf') {
+        toast(`Opening ${f.name}…`)
+        const { importPdf } = await import('./lib/pdfImport')
+        const res = await importPdf(base64ToBytes(f.base64!))
+        // Saving goes to Word by default; Export → PDF makes a new PDF.
+        loadContent(res.html, { name: baseName(f.name), path: null, format: null }, res.page)
+        setDirty(true)
+        setWarnings(res.warnings)
       } else if (f.ext === 'odt') {
         const res = await importOdt(base64ToBytes(f.base64!))
         loadContent(res.html, { name: f.name, path: f.path || null, format: 'odt' }, res.page, res.comments)
@@ -317,17 +336,18 @@ export default function App() {
       } else {
         loadContent(textToHtml(f.text || ''), { name: baseName(f.name), path: null, format: null })
       }
+      if (!desktop && editor) void rememberDoc(`unsaved:${baseName(f.name)}`, { name: baseName(f.name), mtime: Date.now(), json: editor.getJSON(), text: editor.getText() })
     } catch (err) {
       console.error(err)
       toast(`Couldn't open ${f.name}: ${(err as Error).message}`, 'error')
     }
-  }, [loadContent, toast])
+  }, [loadContent, toast, editor])
 
   const openBrowserFile = useCallback(async (file: File) => {
     const ext = file.name.split('.').pop()!.toLowerCase()
     const path = (file as File & { path?: string }).path
     if (desktop && path) return loadFile(await desktop.openPath(path))
-    if (ext === 'docx' || ext === 'odt') {
+    if (ext === 'docx' || ext === 'odt' || ext === 'pdf') {
       const bytes = new Uint8Array(await file.arrayBuffer())
       let b64 = ''
       for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -338,22 +358,19 @@ export default function App() {
   openFileRef.current = openBrowserFile
 
   // ---- Saving and exporting ----
-  const writeFormat = useCallback(async (format: ExportFormat, opts: { path?: string | null; saveAs?: boolean } = {}) => {
-    if (!editor) return null
-    const name = baseName(meta.name)
-    try {
-      if (format === 'pdf') return await platform.exportPdf(`${name}.pdf`, page.size)
-      let data: string
-      let encoding: 'utf8' | 'base64' = 'utf8'
-      // Word and .folio keep tracked changes; other formats get the text with every change accepted.
-      const json = editor.getJSON()
+  // Turns a document into the bytes of a file format (everything but PDF).
+  const serialize = useCallback(async (source: JSONContent, format: Exclude<ExportFormat, 'pdf'>, name: string) => {
+    if (!editor) throw new Error('No editor')
+    let data: string
+    let encoding: 'utf8' | 'base64' = 'utf8'
+    {
+      // Fields survive only in .folio; other formats get "{{name}}" text, which still merges later.
+      const json = format === 'folio' ? source : fieldsToText(source)
       const tracked = hasChanges(json)
       const finalJson = tracked ? acceptAllJSON(json) : json
       const finalDoc = () => PMNode.fromJSON(editor.schema, finalJson)
-      const finalHtml = () => (tracked ? getHTMLFromFragment(finalDoc().content, editor.schema) : editor.getHTML())
-      const finalText = () => (tracked
-        ? getText(finalDoc(), { blockSeparator: '\n\n', textSerializers: getTextSerializersFromSchema(editor.schema) })
-        : editor.getText({ blockSeparator: '\n\n' }))
+      const finalHtml = () => getHTMLFromFragment(finalDoc().content, editor.schema)
+      const finalText = () => getText(finalDoc(), { blockSeparator: '\n\n', textSerializers: getTextSerializersFromSchema(editor.schema) })
       if (format === 'docx') { data = await exportDocx(json, page, name, comments, docStyles); encoding = 'base64' }
       else if (format === 'odt') { data = await exportOdt(finalJson, page, name, comments, docStyles); encoding = 'base64' }
       else if (format === 'epub') { data = await exportEpub(finalHtml(), name, author, stylesheetCss(docStyles, 'body') + tableStylesCss('body') + LIST_CSS + '.hidden-text { display: none } .media-print { font-style: italic } [data-dropcap]::first-letter { float: left; font-size: 3.3em; line-height: .85; padding-right: .08em }'); encoding = 'base64' }
@@ -362,13 +379,23 @@ export default function App() {
       else if (format === 'html') data = toHtmlPage(expandForExport(finalHtml()), name, page, stylesheetCss(docStyles, 'body') + tableStylesCss('body') + LIST_CSS + EXPORT_CSS)
       else if (format === 'md') data = toMarkdown(finalHtml())
       else data = toPlainText(finalText())
+    }
+    return { data, encoding }
+  }, [editor, page, comments, author, docStyles])
+
+  const writeFormat = useCallback(async (format: ExportFormat, opts: { path?: string | null; saveAs?: boolean } = {}) => {
+    if (!editor) return null
+    const name = baseName(meta.name)
+    try {
+      if (format === 'pdf') return await platform.exportPdf(`${name}.pdf`, page.size)
+      const { data, encoding } = await serialize(editor.getJSON(), format, name)
       return await platform.save({ path: opts.path, format, data, encoding, suggestedName: `${name}.${format}`, saveAs: opts.saveAs })
     } catch (err) {
       console.error(err)
       toast(`Couldn't save: ${(err as Error).message}`, 'error')
       return null
     }
-  }, [editor, meta.name, page, toast, comments, author, docStyles])
+  }, [editor, meta.name, page.size, toast, serialize])
 
   // ---- Version history ----
   const docKey = meta.path || `unsaved:${baseName(meta.name)}`
@@ -386,9 +413,10 @@ export default function App() {
     setDirty(false)
     void platform.clearRecovery()
     void saveVersion('Saved', false, res.path || `unsaved:${baseName(res.name)}`)
+    if (editor) void rememberDoc(`unsaved:${baseName(res.name)}`, { name: baseName(res.name), mtime: Date.now(), json: editor.getJSON(), text: editor.getText(), page, styles: docStyles })
     toast(`Saved ${res.name}`, 'ok')
     return true
-  }, [meta, writeFormat, toast, saveVersion])
+  }, [meta, writeFormat, toast, saveVersion, editor, page, docStyles])
 
   const exportAs = useCallback(async (format: ExportFormat) => {
     const res = await writeFormat(format, { saveAs: true })
@@ -430,6 +458,11 @@ export default function App() {
     showHistory: () => setHistoryOpen(true),
     showComments: () => { setShowInspector(true); setSideTab('comments') },
     showChanges: () => { setShowInspector(true); setSideTab('changes') },
+    showCheck: () => { setShowInspector(true); setSideTab('check') },
+    readAloud: () => setReading(true),
+    fillFields: () => setMergeOpen('fill'),
+    mailMerge: () => setMergeOpen('merge'),
+    library: () => setLibraryOpen(true),
     insertTable: () => setTableDialog(true),
     insertSymbol: () => setSymbolDialog(true),
     insertEquation: (display = false) => setMathEdit({ pos: null, latex: '', display }),
@@ -533,9 +566,10 @@ export default function App() {
     if (!dirty || !editor) return
     const t = setInterval(() => {
       void platform.writeRecovery({ savedAt: Date.now(), name: meta.name, path: meta.path, doc: { content: editor.getJSON(), page, comments, styles: docStyles } })
+      void rememberDoc(docKey, { name: baseName(meta.name), mtime: Date.now(), json: editor.getJSON(), text: editor.getText(), page, styles: docStyles })
     }, 5000)
     return () => clearInterval(t)
-  }, [dirty, editor, meta.name, meta.path, page, comments, docStyles])
+  }, [dirty, editor, meta.name, meta.path, page, comments, docStyles, docKey])
 
   useEffect(() => {
     if (desktop) return
@@ -637,6 +671,7 @@ export default function App() {
           <Search className="pt-ico" /><span>Search commands</span><kbd>{modKey}+K</kbd>
         </button>
         <div className="top-actions">
+          <button className="ghost" onClick={actions.library} title="Library: all your documents, searchable"><LibraryBig />Library</button>
           <button className="ghost" onClick={actions.open} title={`Open (${modKey}+O)`}><FolderOpen />Open</button>
           <button className="ghost" onClick={actions.save} title={`Save (${modKey}+S)`}><Save />Save</button>
           <ExportMenu onExport={actions.exportAs} />
@@ -684,6 +719,7 @@ export default function App() {
               minHeight: pageCount * pitch - PAGE_GAP,
               padding: `${pagePx.mt}px ${pagePx.mr}px ${pagePx.mb}px ${pagePx.ml}px`,
               ['--sheet-bg' as string]: page.pageColor || undefined,
+              ['--pg-body' as string]: `${Math.floor(pagePx.h - pagePx.mt - pagePx.mb - 24)}px`,
               zoom,
             }}
           >
@@ -724,20 +760,22 @@ export default function App() {
               <button role="tab" aria-selected={sideTab === 'changes'} className={sideTab === 'changes' ? 'on' : ''} onClick={() => setSideTab('changes')}>
                 Changes{changeCount ? <span className="count">{changeCount}</span> : null}
               </button>
+              <button role="tab" aria-selected={sideTab === 'check'} className={sideTab === 'check' ? 'on' : ''} onClick={() => setSideTab('check')}>Check</button>
               <button className="side-close" title="Close the side pane" aria-label="Close the side pane" onClick={() => setShowInspector(false)}><X /></button>
             </div>
             {sideTab === 'format'
               ? <Inspector editor={editor} page={page} onPage={(p) => { setPage(p); setDirty(true) }} pasteKeeps={pasteKeeps} onPasteKeeps={setPasteKeeps} />
+              : sideTab === 'check' ? <CheckPanel editor={editor} toast={(m) => toast(m, 'ok')} />
               : sideTab === 'changes' ? <ChangesPanel editor={editor} author={author} setAuthor={setAuthor} />
               : <CommentsPanel editor={editor} comments={comments} setComments={setComments} active={activeComment} setActive={setActiveComment} author={author} setAuthor={setAuthor} />}
           </div>
         )}
       </div>
 
+      {reading && <ReadAloudBar editor={editor} onClose={() => setReading(false)} />}
       <footer className="statusbar">
         <span>{pageCount} {pageCount === 1 ? 'page' : 'pages'}</span>
-        <span>{stats.words.toLocaleString()} words</span>
-        <span>{stats.chars.toLocaleString()} characters</span>
+        <WritingStats editor={editor} docKey={docKey} words={stats.words} chars={stats.chars} pages={pageCount} />
         {tracking && <button className="tracking-on" onClick={actions.showChanges} title="Your edits are being tracked">● Tracking changes</button>}
         <span className="spacer" />
         <button className={`sb-icon ${showOutline ? 'on' : ''}`} onClick={() => setShowOutline((v) => !v)} title="Outline pane" aria-label="Outline pane"><PanelLeft /></button>
@@ -751,6 +789,7 @@ export default function App() {
         </span>
       </footer>
 
+      <PasteOptions editor={editor} />
       <BubbleToolbar editor={editor} onLink={actions.insertLink} onComment={actions.addComment} />
       {slash && <SlashMenu ref={slashRef} editor={editor} app={actions} state={slash} onClose={() => setSlash(null)} />}
       {templatesOpen && (
@@ -764,10 +803,50 @@ export default function App() {
           }}
         />
       )}
+      {libraryOpen && (
+        <Library
+          onClose={() => setLibraryOpen(false)}
+          onNew={() => { setLibraryOpen(false); actions.newDoc() }}
+          onOpenOther={() => { setLibraryOpen(false); actions.open() }}
+          onOpen={async (e: LibraryEntry) => {
+            if (!confirmDiscard()) return
+            setLibraryOpen(false)
+            try {
+              if (e.path.startsWith('browser:')) {
+                const d = await storedDoc(e.path.slice(8))
+                if (d) loadContent(d.json, { name: d.name, path: null, format: null }, (d.page as Partial<PageSetup>) || undefined, {}, (d.styles as StyleSheet) || {})
+              } else if (desktop) await loadFile(await desktop.openPath(e.path))
+            } catch (err) { toast(`Couldn't open ${e.name}: ${(err as Error).message}`, 'error') }
+          }}
+        />
+      )}
+      {mergeOpen && editor && (
+        <MergeDialog
+          editor={editor}
+          docName={baseName(meta.name)}
+          initialTab={mergeOpen}
+          onClose={() => setMergeOpen(null)}
+          onNewDocument={(json, name) => {
+            if (!confirmDiscard()) return
+            loadContent(json, { name, path: null, format: null }, page, {}, docStyles)
+            setDirty(true)
+            toast(`Made ${name}. Export it as PDF or Word when you're ready.`, 'ok')
+          }}
+          onSaveMany={async (items, format: ManyFormat) => {
+            try {
+              const files = []
+              for (const it of items) files.push({ name: `${it.name}.${format}`, ...(await serialize(it.json, format, it.name)) })
+              const res = await platform.saveMany(files)
+              if (res) { toast(`Saved ${res.written} files${res.dir ? ` in ${res.dir}` : ''}`, 'ok'); setMergeOpen(null) }
+            } catch (err) { toast(`Couldn't save: ${(err as Error).message}`, 'error') }
+          }}
+        />
+      )}
       {historyOpen && (
         <HistoryDialog
           docKey={docKey}
           docName={meta.name}
+          current={editor.getJSON()}
           onClose={() => setHistoryOpen(false)}
           onSaveNamed={(label) => saveVersion(label, true)}
           onRestore={async (d, label) => {
