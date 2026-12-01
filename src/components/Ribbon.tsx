@@ -1,7 +1,19 @@
-// A Word-style ribbon: Home, Insert, Layout, References, Review, View and Add-ons, plus
-// Table, Picture, Shape and Text box tabs that appear when one is selected.
+// A compact, single-row ribbon: Home, Insert, Design, Layout, References, Review, View and
+// Add-ons, plus Table, Picture, Shape and Text box tabs that appear when one is selected.
+// The everyday commands sit in the row; everything else lives one click away in a menu.
 import { useEffect, useRef, useState } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
+import {
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownAZ, ArrowUpAZ, Baseline, Bold, Bookmark, BookOpen, Captions,
+  Check, ChevronDown, ChevronUp, ClipboardPaste, Columns2, Copy, Ellipsis, Eraser, FileClock, FileDiff, FilePlus2, Film,
+  FlipHorizontal2, Focus, Frame, Grid2x2, Hash, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link,
+  List, ListChecks, ListOrdered, ListTree, Maximize2, MessageSquarePlus, MessagesSquare, Minus, Omega, PaintBucket,
+  Paintbrush, Palette, PanelLeft, PanelRight, PanelsTopLeft, Pilcrow, Plus, Puzzle, RectangleHorizontal, RotateCw,
+  Ruler, Scissors, Search, Settings2, Shapes, Sigma, SpellCheck, Square, SquareDashed, Stamp, Strikethrough, Subscript,
+  Superscript, Table, Tag, TextCursorInput, Trash2, Type, Underline, Undo2, WrapText, X, ZoomIn, ZoomOut, ArrowDownToLine,
+  Redo2, Rows3, Columns3, TableCellsMerge, TableCellsSplit, AlignVerticalJustifyCenter, BetweenHorizontalStart, MoveHorizontal,
+  SquareRoundCorner, Sparkles, LetterText, Link2, Text, ALargeSmall, Droplet,
+} from 'lucide-react'
 import { isTracking } from '../lib/track'
 import { modKey } from '../lib/platform'
 import type { AppActions } from '../lib/commands'
@@ -14,6 +26,7 @@ import { BULLET_SYMBOLS, NUMBER_FORMATS, type NumberFormat } from '../lib/lists'
 import type { Addon } from '../lib/addons'
 import type { UnderlineVariant, TextEffect } from '../lib/textfx'
 import { loadAppThemes, loadDocThemes, type AppTheme, type DocTheme } from '../lib/themes'
+import { usePopover } from './usePopover'
 
 export type DialogReq =
   | { kind: 'font' } | { kind: 'paragraph' } | { kind: 'manageStyles' } | { kind: 'bookmark' } | { kind: 'crossref' }
@@ -61,7 +74,7 @@ export function Ribbon(props: RibbonProps) {
       table: e.isActive('table'), picture: e.isActive('image'), shape: e.isActive('shape'), textbox: e.isActive('textBox'),
     }),
   })
-  // Leave a contextual tab when its object is no longer selected; open the Picture tab on selecting a picture.
+  // Leave a contextual tab when its object is no longer selected; open the Picture or Shape tab on selecting one.
   const prev = useRef(ctx)
   useEffect(() => {
     if (ctx.picture && !prev.current.picture) setTab('picture')
@@ -86,11 +99,12 @@ export function Ribbon(props: RibbonProps) {
       <div className="rb-tabs" role="tablist">
         {tabs.map(([id, label, contextual]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={`rb-tab ${tab === id ? 'on' : ''} ${contextual ? 'contextual' : ''}`}
-            onClick={() => { if (tab === id && !contextual) setCollapsed((c) => !c); else { setTab(id); setCollapsed(false) } }}
+            onClick={() => { setTab(id); setCollapsed(false) }}
             onDoubleClick={() => setCollapsed((c) => !c)}>{label}</button>
         ))}
         <span className="spacer" />
-        <button className="rb-tab collapse" title={collapsed ? 'Show the ribbon' : 'Collapse the ribbon'} onClick={() => setCollapsed((c) => !c)}>{collapsed ? '▾' : '▴'}</button>
+        <button className="rb-collapse" title={collapsed ? 'Show the ribbon' : 'Hide the ribbon (double-click a tab also works)'} aria-label={collapsed ? 'Show the ribbon' : 'Hide the ribbon'}
+          onClick={() => setCollapsed((c) => !c)}>{collapsed ? <ChevronDown /> : <ChevronUp />}</button>
       </div>
       {!collapsed && (
         <div className="rb-body" role="toolbar" aria-label={`${tab} tools`}>
@@ -115,78 +129,71 @@ export function Ribbon(props: RibbonProps) {
 // ---------------------------------------------------------------------------
 // Building blocks
 
-function B({ title, on, disabled, onClick, children, big, label, wide }: {
-  title: string; on?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode; big?: boolean; label?: string; wide?: boolean
+/** A toolbar button: an icon, and a text label when `label` is given. */
+function B({ title, on, disabled, onClick, icon, label }: {
+  title: string; on?: boolean; disabled?: boolean; onClick: () => void; icon: React.ReactNode; label?: string
 }) {
   return (
-    <button className={`rb-btn ${big ? 'big' : 'sm'} ${on ? 'on' : ''} ${wide ? 'wide' : ''}`} title={title} aria-label={title} aria-pressed={on} disabled={disabled} onClick={onClick}>
-      <span className="rb-ico">{children}</span>{label && <span className="rb-label">{label}</span>}
+    <button className={`rb-btn ${label ? 'labeled' : ''} ${on ? 'on' : ''}`} title={title} aria-label={label ? undefined : title} aria-pressed={on} disabled={disabled} onClick={onClick}>
+      {icon}{label && <span className="rb-label">{label}</span>}
     </button>
   )
 }
 
-function Group({ label, children, launcher, launcherTitle }: { label: string; children: React.ReactNode; launcher?: () => void; launcherTitle?: string }) {
-  return (
-    <div className="rb-group" role="group" aria-label={label}>
-      <div className="rb-group-body">{children}</div>
-      <div className="rb-group-label">{label}{launcher && <button className="rb-launch" title={launcherTitle || `More ${label.toLowerCase()} options`} onClick={launcher}>⤡</button>}</div>
-    </div>
-  )
-}
+/** A set of related buttons. Groups are separated by a thin line. */
+const G = ({ children, label }: { children: React.ReactNode; label?: string }) => <div className="rb-group" role="group" aria-label={label}>{children}</div>
 
-const Col = ({ children }: { children: React.ReactNode }) => <div className="rb-col">{children}</div>
-const Row = ({ children }: { children: React.ReactNode }) => <div className="rb-row">{children}</div>
-
-/** A button that opens a dropdown. `children` gets a close function. */
-function Menu({ title, label, icon, big, children, split, on, wide }: {
-  title: string; label?: string; icon: React.ReactNode; big?: boolean; on?: boolean; wide?: boolean
+/** A button that opens a dropdown. `children` gets a close function. With `split`, the main part runs `split` directly. */
+function Menu({ title, label, icon, children, split, on, width = 240 }: {
+  title: string; label?: string; icon: React.ReactNode; on?: boolean; width?: number
   children: (close: () => void) => React.ReactNode; split?: () => void
 }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
-  }, [open])
+  const { open, setOpen, ref, style } = usePopover(width)
   const close = () => setOpen(false)
   return (
-    <span className={`rb-menu ${big ? 'big' : ''}`} ref={ref}>
+    <span className={`rb-menu ${open ? 'open' : ''}`} ref={ref}>
       {split ? (
         <>
-          <button className={`rb-btn sm ${on ? 'on' : ''}`} title={title} aria-label={title} onClick={split}><span className="rb-ico">{icon}</span></button>
-          <button className="rb-btn sm caret-btn" title={`${title} options`} aria-label={`${title} options`} aria-expanded={open} onClick={() => setOpen((v) => !v)}>▾</button>
+          <button className={`rb-btn ${on ? 'on' : ''}`} title={title} aria-label={title} aria-pressed={on} onClick={split}>{icon}</button>
+          <button className="rb-btn caret-btn" title={`${title} options`} aria-label={`${title} options`} aria-expanded={open} onClick={() => setOpen((v) => !v)}><ChevronDown /></button>
         </>
       ) : (
-        <button className={`rb-btn ${big ? 'big' : 'sm'} ${on ? 'on' : ''} ${wide ? 'wide' : ''}`} title={title} aria-label={title} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          <span className="rb-ico">{icon}</span>{label && <span className="rb-label">{label}{big ? ' ▾' : ''}</span>}{!big && <span className="caret">▾</span>}
+        <button className={`rb-btn ${label ? 'labeled' : ''} ${on ? 'on' : ''}`} title={title} aria-label={label ? undefined : title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {icon}{label && <span className="rb-label">{label}</span>}<ChevronDown className="caret" />
         </button>
       )}
-      {open && <div className="rb-pop" role="menu">{children(close)}</div>}
+      {open && <div className="rb-pop" role="menu" style={{ ...style, minWidth: Math.min(width, 260) }}>{children(close)}</div>}
     </span>
   )
 }
 
-function Item({ onClick, children, on, title }: { onClick: () => void; children: React.ReactNode; on?: boolean; title?: string }) {
-  return <button className={`rb-item ${on ? 'on' : ''}`} role="menuitem" title={title} onClick={onClick}>{children}</button>
+function Item({ onClick, children, on, title, icon, hint }: { onClick: () => void; children: React.ReactNode; on?: boolean; title?: string; icon?: React.ReactNode; hint?: string }) {
+  return (
+    <button className={`rb-item ${on ? 'on' : ''}`} role="menuitem" title={title} onClick={onClick}>
+      <span className="rb-item-ico">{icon ?? (on ? <Check /> : null)}</span>
+      <span className="rb-item-text">{children}</span>
+      {hint && <span className="rb-item-hint">{hint}</span>}
+    </button>
+  )
 }
 const MenuSep = () => <div className="rb-menu-sep" />
 const MenuLabel = ({ children }: { children: React.ReactNode }) => <div className="rb-menu-label">{children}</div>
 
-function NumField({ label, value, onCommit, step = 1, unit, width = 52 }: { label: string; value: number | null | undefined; onCommit: (v: number | null) => void; step?: number; unit?: string; width?: number }) {
+function NumField({ label, value, onCommit, step = 1, unit, width = 54, icon }: { label: string; value: number | null | undefined; onCommit: (v: number | null) => void; step?: number; unit?: string; width?: number; icon?: React.ReactNode }) {
   const [v, setV] = useState(value == null ? '' : String(value))
   useEffect(() => { setV(value == null ? '' : String(value)) }, [value])
   const commit = () => { const n = v === '' ? null : parseFloat(v); if (n !== value && (n == null || !Number.isNaN(n))) onCommit(n) }
   return (
-    <label className="rb-field" title={label}>
-      <span>{label}</span>
-      <input type="number" step={step} value={v} style={{ width }} onChange={(e) => setV(e.target.value)} onBlur={commit}
+    <label className="rb-field" title={`${label}${unit ? ` (${unit})` : ''}`}>
+      {icon ? <span className="rb-field-ico">{icon}</span> : <span className="rb-field-label">{label}</span>}
+      <input type="number" step={step} value={v} placeholder="auto" aria-label={label} style={{ width }} onChange={(e) => setV(e.target.value)} onBlur={commit}
         onKeyDown={(e) => { if (e.key === 'Enter') { commit(); (e.target as HTMLInputElement).blur() } }} />
       {unit && <em>{unit}</em>}
     </label>
   )
 }
+
+const ALIGN_ICONS = { left: <AlignLeft />, center: <AlignCenter />, right: <AlignRight />, justify: <AlignJustify /> }
 
 // ---------------------------------------------------------------------------
 // Home
@@ -211,7 +218,6 @@ function HomeTab({ editor, app, painter, fonts, docStyles, openDialog, newStyleF
         styleId: (p.attrs.styleId as string) || (level ? `h${level}` : 'normal'),
         paraShading: (p.attrs.shading as string) || null, border: (p.attrs.border as string) || '', borderColor: (p.attrs.borderColor as string) || null,
         lineHeight: (p.attrs.lineHeight as string) || '',
-        canUndo: e.can().undo(), canRedo: e.can().redo(),
       }
     },
   })
@@ -228,200 +234,210 @@ function HomeTab({ editor, app, painter, fonts, docStyles, openDialog, newStyleF
   const fontKnown = !s.font || fonts.some((f) => f.value === s.font)
   const setBorder = (border: string | null) => c().setParagraphFormat({ border, borderColor: border ? s.borderColor || '#7f7f7f' : null }).run()
   const curStyle = styles.find((x) => x.id === s.styleId) || styles[0]
+  const clearFormatting = () => c().unsetAllMarks().setParagraphFormat({ styleId: null, shading: null, border: null }).run()
 
   return (
     <>
-      <Group label="Clipboard">
-        <B big title={`Paste (${modKey}+V)`} label="Paste" onClick={() => { editor.commands.focus(); if (!document.execCommand('paste')) props_toast(editor, `Press ${modKey}+V to paste.`) }}>📋</B>
-        <Col>
-          <B title={`Cut (${modKey}+X)`} label="Cut" wide onClick={() => { editor.commands.focus(); document.execCommand('cut') }}>✂</B>
-          <B title={`Copy (${modKey}+C)`} label="Copy" wide onClick={() => { editor.commands.focus(); document.execCommand('copy') }}>⧉</B>
-          <B title="Format painter: copy formatting, then select text to apply it" label="Painter" wide on={painter} onClick={app.formatPainter}>🖌</B>
-        </Col>
-      </Group>
-
-      <Group label="Font" launcher={() => openDialog({ kind: 'font' })} launcherTitle="Font dialog (all character formatting)">
-        <Col>
-          <Row>
-            <select className="rb-select font" value={s.font} title="Font" style={{ fontFamily: s.font || undefined }}
-              onChange={(e) => (e.target.value ? c().setFontFamily(e.target.value).run() : c().unsetFontFamily().run())}>
-              <option value="">Calibri (Body)</option>
-              {!fontKnown && <option value={s.font}>{fontLabel(s.font)}</option>}
-              {fonts.map((f) => <option key={f.label} value={f.value} style={{ fontFamily: f.value }}>{f.label}</option>)}
-            </select>
-            <input className="rb-select size" list="rb-sizes" value={sizeText} placeholder="11" title="Font size" aria-label="Font size"
-              onChange={(e) => { setSizeText(e.target.value); if (SIZES.includes(+e.target.value)) setSize(e.target.value) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') { setSize(sizeText); editor.commands.focus() } }} onBlur={() => { if (sizeText !== s.size) setSize(sizeText) }} />
-            <datalist id="rb-sizes">{SIZES.map((n) => <option key={n} value={n} />)}</datalist>
-            <B title="Grow font" onClick={() => step(1)}>A<sup>▲</sup></B>
-            <B title="Shrink font" onClick={() => step(-1)}>A<sub>▼</sub></B>
-            <Menu title="Change case" icon="Aa">
-              {(close) => (['sentence', 'lower', 'upper', 'title', 'toggle'] as const).map((m) => (
-                <Item key={m} onClick={() => { c().changeCase(m).run(); close() }}>{{ sentence: 'Sentence case.', lower: 'lowercase', upper: 'UPPERCASE', title: 'Capitalize Each Word', toggle: 'tOGGLE cASE' }[m]}</Item>
-              ))}
-            </Menu>
-            <B title={`Clear all formatting (${modKey}+\\)`} onClick={() => c().unsetAllMarks().setParagraphFormat({ styleId: null, shading: null, border: null }).run()}>A<span className="eraser">⌫</span></B>
-          </Row>
-          <Row>
-            <B title={`Bold (${modKey}+B)`} on={s.bold} onClick={() => c().toggleBold().run()}><b>B</b></B>
-            <B title={`Italic (${modKey}+I)`} on={s.italic} onClick={() => c().toggleItalic().run()}><i>I</i></B>
-            <Menu title={`Underline (${modKey}+U)`} icon={<u>U</u>} on={s.underline} split={() => c().toggleUnderline().run()}>
-              {(close) => (
-                <>
-                  {(['single', 'double', 'thick', 'dotted', 'dashed', 'wavy'] as UnderlineVariant[]).map((v) => (
-                    <Item key={v} on={s.underline && s.ulVariant === v} onClick={() => { c().setUnderlineStyle(v).run(); close() }}>
-                      <span className="ul-sample" style={{ textDecorationStyle: v === 'thick' || v === 'single' ? 'solid' : v, textDecorationThickness: v === 'thick' ? 3 : undefined }}>{v[0].toUpperCase() + v.slice(1)} underline</span>
-                    </Item>
-                  ))}
-                  <MenuSep />
-                  <MenuLabel>Underline colour</MenuLabel>
-                  <ColorPanel noneLabel="Automatic" onPick={(col) => { c().setUnderlineStyle((s.ulVariant as UnderlineVariant) || 'single', col).run(); close() }} />
-                </>
-              )}
-            </Menu>
-            <B title="Strikethrough" on={s.strike} onClick={() => c().toggleStrike().run()}><s>ab</s></B>
-            <B title="Subscript" on={s.sub} onClick={() => c().toggleSubscript().run()}>x<sub>2</sub></B>
-            <B title="Superscript" on={s.sup} onClick={() => c().toggleSuperscript().run()}>x<sup>2</sup></B>
-            <Menu title="Text effects and typography" icon={<span className="fx-ico">A</span>} on={!!s.effect || s.smallCaps || s.allCaps}>
-              {(close) => (
-                <>
-                  <MenuLabel>Text effects</MenuLabel>
-                  <div className="fx-grid">
-                    {(['shadow', 'outline', 'emboss', 'engrave', 'glow'] as TextEffect[]).map((fx) => (
-                      <button key={fx} className={`fx-btn fx-${fx} ${s.effect === fx ? 'on' : ''}`} onClick={() => { c().setTextAttr('effect', s.effect === fx ? null : fx).run(); close() }}>{fx[0].toUpperCase() + fx.slice(1)}</button>
-                    ))}
-                  </div>
-                  <MenuSep />
-                  <Item on={s.smallCaps} onClick={() => { c().setTextAttr('smallCaps', s.smallCaps ? null : 'true').run(); close() }}><span style={{ fontVariant: 'small-caps' }}>Small Caps</span></Item>
-                  <Item on={s.allCaps} onClick={() => { c().setTextAttr('allCaps', s.allCaps ? null : 'true').run(); close() }}>ALL CAPS</Item>
-                  <Item onClick={() => { c().setMark('strike', { double: true }).run(); close() }}><span style={{ textDecoration: 'line-through double' }}>Double strikethrough</span></Item>
-                  <Item onClick={() => { c().setTextAttr('hidden', 'true').run(); close() }}>Hidden text</Item>
-                  <MenuSep />
-                  <MenuLabel>Character spacing</MenuLabel>
-                  {[['Very tight', -1.5], ['Condensed', -0.75], ['Normal', null], ['Expanded', 1], ['Very loose', 3]].map(([l, v]) => (
-                    <Item key={l as string} onClick={() => { c().setTextAttr('letterSpacing', v as number | null).run(); close() }}>{l as string}</Item>
-                  ))}
-                  <MenuSep />
-                  <Item onClick={() => { c().setTextAttr('effect', null).setTextAttr('smallCaps', null).setTextAttr('allCaps', null).setTextAttr('letterSpacing', null).setTextAttr('hidden', null).run(); close() }}>Clear effects</Item>
-                  <Item onClick={() => { close(); openDialog({ kind: 'font' }) }}>More in the Font dialog…</Item>
-                </>
-              )}
-            </Menu>
-            <ColorButton title="Highlight" icon={<span className="hl-ico">ab</span>} highlight noneLabel="No highlight" value={s.hl}
-              onPick={(v) => (v ? c().setHighlight({ color: v }).run() : c().unsetHighlight().run())} />
-            <ColorButton title="Font colour" icon={<b className="a-ico">A</b>} value={s.color}
-              onPick={(v) => (v ? c().setColor(v).run() : c().unsetColor().run())} />
-            <ColorButton title="Text shading (background)" icon={<span className="a-ico shade">A</span>} noneLabel="No colour" value={s.shading}
-              onPick={(v) => c().setTextAttr('shading', v).run()} />
-          </Row>
-        </Col>
-      </Group>
-
-      <Group label="Paragraph" launcher={() => openDialog({ kind: 'paragraph' })} launcherTitle="Paragraph dialog (indents, spacing, borders)">
-        <Col>
-          <Row>
-            <Menu title="Bullets" icon={<ListIco kind="bullet" />} on={s.ul} split={() => c().toggleBulletList().run()}>
-              {(close) => (
-                <>
-                  <MenuLabel>Bullet library</MenuLabel>
-                  <div className="bullet-grid">
-                    {BULLET_SYMBOLS.map((b) => <button key={b.value} className="bullet-btn" onClick={() => { c().setBulletSymbol(b.value).run(); close() }}>{b.label}</button>)}
-                  </div>
-                  <MenuSep />
-                  <CustomBullet onPick={(sym) => { c().setBulletSymbol(`"${sym}  "`).run(); close() }} />
-                </>
-              )}
-            </Menu>
-            <Menu title="Numbering" icon={<ListIco kind="number" />} on={s.ol} split={() => c().toggleOrderedList().run()}>
-              {(close) => (
-                <>
-                  <MenuLabel>Numbering library</MenuLabel>
-                  {NUMBER_FORMATS.map((f) => <Item key={f.id} onClick={() => { c().setNumberFormat(f.id as NumberFormat).run(); close() }}>{f.label}</Item>)}
-                  <MenuSep />
-                  <NumField label="Start at" value={null} onCommit={(n) => { if (n) { if (!editor.isActive('orderedList')) c().toggleOrderedList().run(); c().updateAttributes('orderedList', { start: n }).run() } close() }} />
-                </>
-              )}
-            </Menu>
-            <B title="Checklist" on={s.task} onClick={() => c().toggleTaskList().run()}>☑</B>
-            <B title={`Decrease indent (${modKey}+Shift+M)`} onClick={() => c().outdentParagraph().run()}>⇤</B>
-            <B title={`Increase indent (${modKey}+M)`} onClick={() => c().indentParagraph().run()}>⇥</B>
-            <B title="Show formatting marks (¶)" on={view.marks} onClick={() => setView('marks')}>¶</B>
-          </Row>
-          <Row>
-            {(['left', 'center', 'right', 'justify'] as const).map((a) => (
-              <B key={a} title={`Align ${a}`} on={s.align === a} onClick={() => c().setTextAlign(a).run()}><AlignIcon kind={a} /></B>
-            ))}
-            <Menu title="Line and paragraph spacing" icon="↕">
-              {(close) => (
-                <>
-                  {['1', '1.15', '1.5', '2', '2.5', '3'].map((v) => <Item key={v} on={s.lineHeight === v} onClick={() => { c().setParagraphFormat({ lineHeight: v }).run(); close() }}>{v === '1' ? '1.0' : v}</Item>)}
-                  <MenuSep />
-                  <Item onClick={() => { c().setParagraphFormat({ spaceBefore: 12 }).run(); close() }}>Add space before paragraph</Item>
-                  <Item onClick={() => { c().setParagraphFormat({ spaceAfter: 0 }).run(); close() }}>Remove space after paragraph</Item>
-                  <Item onClick={() => { close(); openDialog({ kind: 'paragraph' }) }}>Line spacing options…</Item>
-                </>
-              )}
-            </Menu>
-            <ColorButton title="Paragraph shading" icon={<span className="pail">▧</span>} noneLabel="No colour" value={s.paraShading}
-              onPick={(v) => c().setParagraphFormat({ shading: v }).run()} />
-            <Menu title="Borders" icon={<span className="border-ico">⊞</span>} on={!!s.border}>
-              {(close) => (
-                <>
-                  {[['bottom', 'Bottom border'], ['top', 'Top border'], ['left', 'Left border'], ['right', 'Right border'], ['topbottom', 'Top and bottom'], ['box', 'Outside borders']].map(([v, l]) => (
-                    <Item key={v} on={s.border === v} onClick={() => { setBorder(v); close() }}>{l}</Item>
-                  ))}
-                  <Item onClick={() => { setBorder(null); close() }}>No border</Item>
-                  <Item onClick={() => { c().insertContent({ type: 'horizontalRule' }).run(); close() }}>Horizontal line</Item>
-                  <MenuSep />
-                  <MenuLabel>Border colour</MenuLabel>
-                  <ColorPanel noneLabel="Automatic" value={s.borderColor} onPick={(col) => { c().setParagraphFormat({ border: s.border || 'bottom', borderColor: col }).run(); close() }} />
-                  <Item onClick={() => { close(); openDialog({ kind: 'paragraph' }) }}>Borders and shading…</Item>
-                </>
-              )}
-            </Menu>
-          </Row>
-        </Col>
-      </Group>
-
-      <Group label="Styles" launcher={() => openDialog({ kind: 'manageStyles' })} launcherTitle="Manage styles">
-        <div className="style-gallery">
-          {styles.slice(0, 40).map((st) => (
-            <button key={st.id} className={`style-card ${s.styleId === st.id ? 'on' : ''}`} title={st.name} onClick={() => applyStyle(st)}
-              onContextMenu={(e) => { e.preventDefault(); openDialog({ kind: 'style', style: st, isNew: false }) }}>
-              <span style={cssToStyle(styleCss({ ...st, spaceBefore: undefined, spaceAfter: undefined, indent: undefined, firstLine: undefined, align: undefined, lineHeight: undefined, size: st.size ? Math.min(st.size, 15) : /^h[1-4]$/.test(st.id) ? [0, 15, 13, 12, 11][+st.id[1]] : undefined }))}
-                className={/^h[1-4]$/.test(st.id) && !docStyles[st.id] ? `style-h${st.id[1]}` : ''}>{st.name}</span>
-            </button>
-          ))}
-        </div>
-        <Menu title="More styles" icon="⋯">
+      <G label="Clipboard">
+        <Menu title="Clipboard: paste, cut and copy" icon={<ClipboardPaste />} width={220}>
           {(close) => (
             <>
-              <Item onClick={() => { close(); newStyleFromSelection() }}>Create a style from this text…</Item>
-              <Item onClick={() => { close(); openDialog({ kind: 'style', style: curStyle, isNew: false }) }}>Modify “{curStyle.name}”…</Item>
-              <Item onClick={() => { close(); openDialog({ kind: 'manageStyles' }) }}>Manage styles…</Item>
+              <Item icon={<ClipboardPaste />} hint={`${modKey}+V`} onClick={() => { close(); editor.commands.focus(); if (!document.execCommand('paste')) toastMsg(`Press ${modKey}+V to paste.`) }}>Paste</Item>
+              <Item icon={<Scissors />} hint={`${modKey}+X`} onClick={() => { close(); editor.commands.focus(); document.execCommand('cut') }}>Cut</Item>
+              <Item icon={<Copy />} hint={`${modKey}+C`} onClick={() => { close(); editor.commands.focus(); document.execCommand('copy') }}>Copy</Item>
               <MenuSep />
-              <Item onClick={() => { c().unsetAllMarks().setParagraph().setParagraphFormat({ styleId: null, shading: null, border: null }).run(); close() }}>Clear formatting</Item>
+              <Item icon={<TextCursorInput />} hint={`${modKey}+A`} onClick={() => { close(); c().selectAll().run() }}>Select all</Item>
             </>
           )}
         </Menu>
-      </Group>
+        <B title="Format painter: copy formatting, then select text to apply it" on={painter} onClick={app.formatPainter} icon={<Paintbrush />} />
+      </G>
 
-      <Group label="Editing">
-        <Col>
-          <B title={`Find (${modKey}+F)`} label="Find" wide onClick={app.openFind}>🔍</B>
-          <B title="Replace" label="Replace" wide onClick={app.openFind}>⇄</B>
-          <B title={`Select all (${modKey}+A)`} label="Select all" wide onClick={() => c().selectAll().run()}>⬚</B>
-        </Col>
-        <Col>
-          <B title={`Undo (${modKey}+Z)`} label="Undo" wide disabled={!s.canUndo} onClick={() => c().undo().run()}>↶</B>
-          <B title={`Redo (${modKey}+Shift+Z)`} label="Redo" wide disabled={!s.canRedo} onClick={() => c().redo().run()}>↷</B>
-        </Col>
-      </Group>
+      <G label="Style">
+        <Menu title="Paragraph style" label={curStyle.name} icon={<Type />} width={260}>
+          {(close) => (
+            <>
+              <div className="style-list">
+                {styles.slice(0, 40).map((st) => (
+                  <button key={st.id} className={`style-row ${s.styleId === st.id ? 'on' : ''}`} title={`${st.name} (right-click to modify)`} onClick={() => { applyStyle(st); close() }}
+                    onContextMenu={(e) => { e.preventDefault(); close(); openDialog({ kind: 'style', style: st, isNew: false }) }}>
+                    <span style={cssToStyle(styleCss({ ...st, spaceBefore: undefined, spaceAfter: undefined, indent: undefined, firstLine: undefined, align: undefined, lineHeight: undefined, size: st.size ? Math.min(st.size, 16) : /^h[1-4]$/.test(st.id) ? [0, 16, 14, 13, 12][+st.id[1]] : undefined }))}
+                      className={/^h[1-4]$/.test(st.id) && !docStyles[st.id] ? `style-h${st.id[1]}` : ''}>{st.name}</span>
+                  </button>
+                ))}
+              </div>
+              <MenuSep />
+              <Item icon={<Plus />} onClick={() => { close(); newStyleFromSelection() }}>Create a style from this text…</Item>
+              <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'style', style: curStyle, isNew: false }) }}>Modify “{curStyle.name}”…</Item>
+              <Item icon={<ListTree />} onClick={() => { close(); openDialog({ kind: 'manageStyles' }) }}>Manage styles…</Item>
+            </>
+          )}
+        </Menu>
+      </G>
+
+      <G label="Font">
+        <select className="rb-select font" value={s.font} title="Font" aria-label="Font" style={{ fontFamily: s.font || undefined }}
+          onChange={(e) => (e.target.value ? c().setFontFamily(e.target.value).run() : c().unsetFontFamily().run())}>
+          <option value="">Calibri (Body)</option>
+          {!fontKnown && <option value={s.font}>{fontLabel(s.font)}</option>}
+          {fonts.map((f) => <option key={f.label} value={f.value} style={{ fontFamily: f.value }}>{f.label}</option>)}
+        </select>
+        <input className="rb-select size" list="rb-sizes" value={sizeText} placeholder="11" title="Font size" aria-label="Font size"
+          onChange={(e) => { setSizeText(e.target.value); if (SIZES.includes(+e.target.value)) setSize(e.target.value) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { setSize(sizeText); editor.commands.focus() } }} onBlur={() => { if (sizeText !== s.size) setSize(sizeText) }} />
+        <datalist id="rb-sizes">{SIZES.map((n) => <option key={n} value={n} />)}</datalist>
+      </G>
+
+      <G label="Text">
+        <B title={`Bold (${modKey}+B)`} on={s.bold} onClick={() => c().toggleBold().run()} icon={<Bold />} />
+        <B title={`Italic (${modKey}+I)`} on={s.italic} onClick={() => c().toggleItalic().run()} icon={<Italic />} />
+        <Menu title={`Underline (${modKey}+U)`} icon={<Underline />} on={s.underline} split={() => c().toggleUnderline().run()} width={250}>
+          {(close) => (
+            <>
+              {(['single', 'double', 'thick', 'dotted', 'dashed', 'wavy'] as UnderlineVariant[]).map((v) => (
+                <Item key={v} on={s.underline && s.ulVariant === v} onClick={() => { c().setUnderlineStyle(v).run(); close() }}>
+                  <span className="ul-sample" style={{ textDecorationStyle: v === 'thick' || v === 'single' ? 'solid' : v, textDecorationThickness: v === 'thick' ? 3 : undefined }}>{v[0].toUpperCase() + v.slice(1)}</span>
+                </Item>
+              ))}
+              <MenuSep />
+              <MenuLabel>Underline colour</MenuLabel>
+              <ColorPanel noneLabel="Automatic" onPick={(col) => { c().setUnderlineStyle((s.ulVariant as UnderlineVariant) || 'single', col).run(); close() }} />
+            </>
+          )}
+        </Menu>
+        <B title="Strikethrough" on={s.strike} onClick={() => c().toggleStrike().run()} icon={<Strikethrough />} />
+        <B title="Subscript" on={s.sub} onClick={() => c().toggleSubscript().run()} icon={<Subscript />} />
+        <B title="Superscript" on={s.sup} onClick={() => c().toggleSuperscript().run()} icon={<Superscript />} />
+        <Menu title="More text formatting: size, case, effects and spacing" icon={<ALargeSmall />} on={!!s.effect || s.smallCaps || s.allCaps} width={250}>
+          {(close) => (
+            <>
+              <Item icon={<Plus />} onClick={() => step(1)}>Grow font</Item>
+              <Item icon={<Minus />} onClick={() => step(-1)}>Shrink font</Item>
+              <MenuSep />
+              <MenuLabel>Change case</MenuLabel>
+              {(['sentence', 'lower', 'upper', 'title', 'toggle'] as const).map((m) => (
+                <Item key={m} onClick={() => { c().changeCase(m).run(); close() }}>{{ sentence: 'Sentence case.', lower: 'lowercase', upper: 'UPPERCASE', title: 'Capitalize Each Word', toggle: 'tOGGLE cASE' }[m]}</Item>
+              ))}
+              <MenuSep />
+              <MenuLabel>Text effects</MenuLabel>
+              <div className="fx-grid">
+                {(['shadow', 'outline', 'emboss', 'engrave', 'glow'] as TextEffect[]).map((fx) => (
+                  <button key={fx} className={`fx-btn fx-${fx} ${s.effect === fx ? 'on' : ''}`} onClick={() => { c().setTextAttr('effect', s.effect === fx ? null : fx).run(); close() }}>{fx[0].toUpperCase() + fx.slice(1)}</button>
+                ))}
+              </div>
+              <Item on={s.smallCaps} onClick={() => { c().setTextAttr('smallCaps', s.smallCaps ? null : 'true').run(); close() }}><span style={{ fontVariant: 'small-caps' }}>Small Caps</span></Item>
+              <Item on={s.allCaps} onClick={() => { c().setTextAttr('allCaps', s.allCaps ? null : 'true').run(); close() }}>ALL CAPS</Item>
+              <Item onClick={() => { c().setMark('strike', { double: true }).run(); close() }}><span style={{ textDecoration: 'line-through double' }}>Double strikethrough</span></Item>
+              <Item onClick={() => { c().setTextAttr('hidden', 'true').run(); close() }}>Hidden text</Item>
+              <MenuSep />
+              <MenuLabel>Character spacing</MenuLabel>
+              {[['Very tight', -1.5], ['Condensed', -0.75], ['Normal', null], ['Expanded', 1], ['Very loose', 3]].map(([l, v]) => (
+                <Item key={l as string} onClick={() => { c().setTextAttr('letterSpacing', v as number | null).run(); close() }}>{l as string}</Item>
+              ))}
+              <MenuSep />
+              <Item icon={<Eraser />} onClick={() => { c().setTextAttr('effect', null).setTextAttr('smallCaps', null).setTextAttr('allCaps', null).setTextAttr('letterSpacing', null).setTextAttr('hidden', null).run(); close() }}>Clear effects</Item>
+              <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'font' }) }}>Font dialog: shading, scale and more…</Item>
+            </>
+          )}
+        </Menu>
+      </G>
+
+      <G label="Colour">
+        <ColorButton title="Font colour" icon={<Baseline />} value={s.color} onPick={(v) => (v ? c().setColor(v).run() : c().unsetColor().run())} />
+        <ColorButton title="Highlight" icon={<Highlighter />} highlight noneLabel="No highlight" value={s.hl}
+          onPick={(v) => (v ? c().setHighlight({ color: v }).run() : c().unsetHighlight().run())} />
+      </G>
+
+      <G label="Lists">
+        <Menu title="Bullets" icon={<List />} on={s.ul} split={() => c().toggleBulletList().run()} width={250}>
+          {(close) => (
+            <>
+              <MenuLabel>Bullet library</MenuLabel>
+              <div className="bullet-grid">
+                {BULLET_SYMBOLS.map((b) => <button key={b.value} className="bullet-btn" onClick={() => { c().setBulletSymbol(b.value).run(); close() }}>{b.label}</button>)}
+              </div>
+              <MenuSep />
+              <CustomBullet onPick={(sym) => { c().setBulletSymbol(`"${sym}  "`).run(); close() }} />
+            </>
+          )}
+        </Menu>
+        <Menu title="Numbering" icon={<ListOrdered />} on={s.ol} split={() => c().toggleOrderedList().run()}>
+          {(close) => (
+            <>
+              <MenuLabel>Numbering library</MenuLabel>
+              {NUMBER_FORMATS.map((f) => <Item key={f.id} onClick={() => { c().setNumberFormat(f.id as NumberFormat).run(); close() }}>{f.label}</Item>)}
+              <MenuSep />
+              <div className="rb-menu-field"><NumField label="Start at" value={null} onCommit={(n) => { if (n) { if (!editor.isActive('orderedList')) c().toggleOrderedList().run(); c().updateAttributes('orderedList', { start: n }).run() } close() }} /></div>
+            </>
+          )}
+        </Menu>
+        <B title="Checklist" on={s.task} onClick={() => c().toggleTaskList().run()} icon={<ListChecks />} />
+        <B title={`Decrease indent (${modKey}+Shift+M)`} onClick={() => c().outdentParagraph().run()} icon={<IndentDecrease />} />
+        <B title={`Increase indent (${modKey}+M)`} onClick={() => c().indentParagraph().run()} icon={<IndentIncrease />} />
+      </G>
+
+      <G label="Paragraph">
+        {(['left', 'center', 'right', 'justify'] as const).map((a) => (
+          <B key={a} title={a === 'justify' ? 'Justify' : `Align ${a}`} on={s.align === a} onClick={() => c().setTextAlign(a).run()} icon={ALIGN_ICONS[a]} />
+        ))}
+        <Menu title="Line and paragraph spacing" icon={<LineSpacingIcon />} width={240}>
+          {(close) => (
+            <>
+              {['1', '1.15', '1.5', '2', '2.5', '3'].map((v) => <Item key={v} on={s.lineHeight === v} onClick={() => { c().setParagraphFormat({ lineHeight: v }).run(); close() }}>{v === '1' ? '1.0' : v}</Item>)}
+              <MenuSep />
+              <Item onClick={() => { c().setParagraphFormat({ spaceBefore: 12 }).run(); close() }}>Add space before paragraph</Item>
+              <Item onClick={() => { c().setParagraphFormat({ spaceAfter: 0 }).run(); close() }}>Remove space after paragraph</Item>
+              <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'paragraph' }) }}>Paragraph settings…</Item>
+            </>
+          )}
+        </Menu>
+        <Menu title="Borders and shading" icon={<BordersIcon />} on={!!s.border || !!s.paraShading} width={250}>
+          {(close) => (
+            <>
+              {[['bottom', 'Bottom border'], ['top', 'Top border'], ['left', 'Left border'], ['right', 'Right border'], ['topbottom', 'Top and bottom'], ['box', 'Box']].map(([v, l]) => (
+                <Item key={v} on={s.border === v} onClick={() => { setBorder(v); close() }}>{l}</Item>
+              ))}
+              <Item onClick={() => { setBorder(null); close() }}>No border</Item>
+              <Item icon={<Minus />} onClick={() => { c().insertContent({ type: 'horizontalRule' }).run(); close() }}>Horizontal line</Item>
+              <MenuSep />
+              <MenuLabel>Border colour</MenuLabel>
+              <ColorPanel noneLabel="Automatic" value={s.borderColor} onPick={(col) => { c().setParagraphFormat({ border: s.border || 'bottom', borderColor: col }).run(); close() }} />
+              <MenuSep />
+              <MenuLabel>Paragraph shading</MenuLabel>
+              <ColorPanel noneLabel="No colour" value={s.paraShading} onPick={(col) => { c().setParagraphFormat({ shading: col }).run(); close() }} />
+              <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'paragraph' }) }}>Borders and shading…</Item>
+            </>
+          )}
+        </Menu>
+        <B title="Show formatting marks" on={view.marks} onClick={() => setView('marks')} icon={<Pilcrow />} />
+      </G>
+
+      <G label="Editing">
+        <B title={`Clear formatting (${modKey}+\\)`} onClick={clearFormatting} icon={<Eraser />} />
+        <B title={`Find and replace (${modKey}+F)`} onClick={app.openFind} icon={<Search />} />
+      </G>
     </>
   )
 }
 
-function props_toast(_e: Editor, msg: string) { window.dispatchEvent(new CustomEvent('folio:toast', { detail: msg })) }
+function toastMsg(msg: string) { window.dispatchEvent(new CustomEvent('folio:toast', { detail: msg })) }
+
+function BordersIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 4h.01M8 4h.01M12 4h.01M16 4h.01M20 4h.01M4 8h.01M20 8h.01M4 12h.01M12 12h.01M20 12h.01M4 16h.01M20 16h.01M12 8h.01M12 16h.01M8 12h.01M16 12h.01" />
+      <path d="M3 20h18" strokeWidth="2.4" />
+    </svg>
+  )
+}
+
+function LineSpacingIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M11 5h10M11 12h10M11 19h10" /><path d="m3 8 3-3 3 3" /><path d="m3 16 3 3 3-3" /><path d="M6 5v14" />
+    </svg>
+  )
+}
 
 function CustomBullet({ onPick }: { onPick: (s: string) => void }) {
   const [v, setV] = useState('')
@@ -430,32 +446,6 @@ function CustomBullet({ onPick }: { onPick: (s: string) => void }) {
       <input value={v} placeholder="Any symbol or emoji" maxLength={3} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && v) onPick(v) }} />
       <button disabled={!v} onClick={() => onPick(v)}>Use</button>
     </div>
-  )
-}
-
-function ListIco({ kind }: { kind: 'bullet' | 'number' }) {
-  return (
-    <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden>
-      {[2, 8, 14].map((y, i) => (
-        <g key={y}>
-          {kind === 'bullet' ? <circle cx="2.5" cy={y} r="1.6" fill="currentColor" /> : <text x="0" y={y + 2.5} fontSize="6" fill="currentColor">{i + 1}</text>}
-          <rect x="6" y={y - 0.8} width="11" height="1.6" rx=".8" fill="currentColor" />
-        </g>
-      ))}
-    </svg>
-  )
-}
-
-function AlignIcon({ kind }: { kind: 'left' | 'center' | 'right' | 'justify' }) {
-  const w = [14, 10, 14, 8]
-  return (
-    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden>
-      {w.map((len, i) => {
-        const l = kind === 'justify' ? 14 : len
-        const x = kind === 'left' || kind === 'justify' ? 1 : kind === 'right' ? 15 - l : (16 - l) / 2
-        return <rect key={i} x={x} y={1 + i * 3.4} width={l} height="1.6" rx=".8" fill="currentColor" />
-      })}
-    </svg>
   )
 }
 
@@ -490,40 +480,31 @@ function InsertTab({ editor, app, openDialog, page, setPage }: RibbonProps) {
   const imageFromUrl = () => window.dispatchEvent(new CustomEvent('folio:image-url'))
   return (
     <>
-      <Group label="Pages">
-        <Col>
-          <B title="Cover page: a title page followed by a page break" label="Cover page" wide onClick={() => c().insertContentAt(0, '<p data-style="title">Document title</p><p data-style="subtitle">Subtitle or author</p><div data-page-break></div>').run()}>📕</B>
-          <B title="Blank page" label="Blank page" wide onClick={() => c().setPageBreak().setPageBreak().run()}>🗋</B>
-          <B title={`Page break (${modKey}+Enter)`} label="Page break" wide onClick={() => c().setPageBreak().run()}>⤓</B>
-        </Col>
-      </Group>
-      <Group label="Tables">
-        <Menu big title="Table" label="Table" icon={<span className="big-ico">▦</span>}>
+      <G label="Tables and pictures">
+        <Menu title="Table" label="Table" icon={<Table />} width={230}>
           {(close) => (
             <>
               <TableGrid onPick={(r, col) => { c().insertTable({ rows: r, cols: col, withHeaderRow: true }).run(); close() }} />
               <MenuSep />
-              <Item onClick={() => { close(); app.insertTable() }}>Insert table…</Item>
+              <Item icon={<Settings2 />} onClick={() => { close(); app.insertTable() }}>Insert table…</Item>
               <MenuLabel>Quick tables</MenuLabel>
               {TABLE_STYLES.slice(1, 5).map((t) => (
-                <Item key={t.id} onClick={() => { c().insertTable({ rows: 4, cols: 3, withHeaderRow: true }).setTableAttr('tableStyle', t.id).setTableAttr('banded', true).run(); close() }}>
-                  <span className="ts-swatch" style={{ background: t.header }} /> {t.name} table
+                <Item key={t.id} icon={<span className="ts-swatch" style={{ background: t.header }} />} onClick={() => { c().insertTable({ rows: 4, cols: 3, withHeaderRow: true }).setTableAttr('tableStyle', t.id).setTableAttr('banded', true).run(); close() }}>
+                  {t.name}
                 </Item>
               ))}
             </>
           )}
         </Menu>
-      </Group>
-      <Group label="Illustrations">
-        <Menu big title="Pictures" label="Pictures" icon={<span className="big-ico">🖼</span>}>
+        <Menu title="Picture" label="Picture" icon={<Image />} width={220}>
           {(close) => (
             <>
-              <Item onClick={() => { close(); app.insertImage() }}>This computer…</Item>
-              <Item onClick={() => { close(); imageFromUrl() }}>From a web address…</Item>
+              <Item icon={<FilePlus2 />} onClick={() => { close(); app.insertImage() }}>From this computer…</Item>
+              <Item icon={<Link2 />} onClick={() => { close(); imageFromUrl() }}>From a web address…</Item>
             </>
           )}
         </Menu>
-        <Menu big title="Shapes" label="Shapes" icon={<span className="big-ico">◆</span>}>
+        <Menu title="Shapes" label="Shapes" icon={<Shapes />} width={200}>
           {(close) => (
             <div className="shape-grid">
               {SHAPES.map((sh) => (
@@ -533,99 +514,134 @@ function InsertTab({ editor, app, openDialog, page, setPage }: RibbonProps) {
             </div>
           )}
         </Menu>
-        <Col>
-          <B title="Text box" label="Text box" wide onClick={() => c().insertTextBox({}).run()}>▭</B>
-          <B title="Drop cap: a large first letter" label="Drop cap" wide onClick={() => c().setDropCap(!editor.getAttributes('paragraph').dropCap).run()}>Ꭺ</B>
-          <B title="Horizontal line" label="Line" wide onClick={() => c().setHorizontalRule().run()}>―</B>
-        </Col>
-      </Group>
-      <Group label="Media">
-        <B big title="Video from a file, YouTube or Vimeo" label="Video" onClick={() => openDialog({ kind: 'media', mediaKind: 'video' })}><span className="big-ico">🎬</span></B>
-        <B big title="Audio from a file or a link" label="Audio" onClick={() => openDialog({ kind: 'media', mediaKind: 'audio' })}><span className="big-ico">🔊</span></B>
-      </Group>
-      <Group label="Links">
-        <Col>
-          <B title={`Link (${modKey}+L)`} label="Link" wide onClick={app.insertLink}>🔗</B>
-          <B title="Bookmark" label="Bookmark" wide onClick={() => openDialog({ kind: 'bookmark' })}>🔖</B>
-          <B title="Cross-reference" label="Cross-ref" wide onClick={() => openDialog({ kind: 'crossref' })}>↪</B>
-        </Col>
-      </Group>
-      <Group label="Comments">
-        <B big title={`New comment (${modKey}+Alt+M)`} label="Comment" onClick={app.addComment}><span className="big-ico">💬</span></B>
-      </Group>
-      <Group label="Header & footer">
-        <Col>
-          <B title="Header" label="Header" wide onClick={() => openDialog({ kind: 'pageSetup', tab: 'layout' })}>▔</B>
-          <B title="Footer" label="Footer" wide onClick={() => openDialog({ kind: 'pageSetup', tab: 'layout' })}>▁</B>
-          <Menu title="Page number" label="Page number" wide icon="#">
-            {(close) => (
-              <>
-                {[['Page {page} of {pages}', 'center', 'Bottom, “Page 1 of 3”'], ['{page}', 'center', 'Bottom centre'], ['{page}', 'right', 'Bottom right']].map(([t, a, l]) => (
-                  <Item key={l} onClick={() => { setPage({ ...page, footer: { text: t, align: a as 'center' } }); close() }}>{l}</Item>
-                ))}
-                <Item onClick={() => { setPage({ ...page, header: { text: '{page}', align: 'right' } }); close() }}>Top right</Item>
-                <Item onClick={() => { setPage({ ...page, footer: { ...page.footer, text: '' } }); close() }}>Remove page numbers</Item>
-              </>
-            )}
-          </Menu>
-        </Col>
-      </Group>
-      <Group label="Text">
-        <Col>
-          <Menu title="Date and time" label="Date & time" wide icon="📅">
-            {(close) => dates.map((d) => <Item key={d} onClick={() => { c().insertContent(d).run(); close() }}>{d}</Item>)}
-          </Menu>
-          <B title="Footnote" label="Footnote" wide onClick={() => c().insertFootnote('').run()}>¹</B>
-          <B title="Table of contents" label="Contents" wide onClick={() => c().insertTableOfContents().run()}>☰</B>
-        </Col>
-      </Group>
-      <Group label="Symbols">
-        <B big title="Equation (Alt+=)" label="Equation" onClick={() => app.insertEquation(false)}><span className="big-ico">π</span></B>
-        <B big title="Symbol" label="Symbol" onClick={app.insertSymbol}><span className="big-ico">Ω</span></B>
-      </Group>
+        <B title="Text box" label="Text box" onClick={() => c().insertTextBox({}).run()} icon={<SquareDashed />} />
+        <Menu title="Video or audio" label="Media" icon={<Film />} width={230}>
+          {(close) => (
+            <>
+              <Item icon={<Film />} onClick={() => { close(); openDialog({ kind: 'media', mediaKind: 'video' }) }}>Video (file, YouTube or Vimeo)…</Item>
+              <Item icon={<MusicIcon />} onClick={() => { close(); openDialog({ kind: 'media', mediaKind: 'audio' }) }}>Audio…</Item>
+            </>
+          )}
+        </Menu>
+      </G>
+      <G label="Links and comments">
+        <B title={`Link (${modKey}+L)`} label="Link" onClick={app.insertLink} icon={<Link />} />
+        <B title={`New comment (${modKey}+Alt+M)`} label="Comment" onClick={app.addComment} icon={<MessageSquarePlus />} />
+      </G>
+      <G label="Header and footer">
+        <Menu title="Header, footer and page numbers" label="Header & footer" icon={<PanelsTopLeft />} width={240}>
+          {(close) => (
+            <>
+              <Item onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'layout' }) }}>Edit header and footer…</Item>
+              <MenuSep />
+              <MenuLabel>Page numbers</MenuLabel>
+              {[['Page {page} of {pages}', 'center', 'Bottom, “Page 1 of 3”'], ['{page}', 'center', 'Bottom centre'], ['{page}', 'right', 'Bottom right']].map(([t, a, l]) => (
+                <Item key={l} icon={<Hash />} onClick={() => { setPage({ ...page, footer: { text: t, align: a as 'center' } }); close() }}>{l}</Item>
+              ))}
+              <Item icon={<Hash />} onClick={() => { setPage({ ...page, header: { text: '{page}', align: 'right' } }); close() }}>Top right</Item>
+              <Item icon={<X />} onClick={() => { setPage({ ...page, footer: { ...page.footer, text: '' } }); close() }}>Remove page numbers</Item>
+            </>
+          )}
+        </Menu>
+      </G>
+      <G label="Symbols">
+        <B title="Equation (Alt+=)" label="Equation" onClick={() => app.insertEquation(false)} icon={<Sigma />} />
+        <B title="Symbol" label="Symbol" onClick={app.insertSymbol} icon={<Omega />} />
+      </G>
+      <G label="More">
+        <Menu title="More things to insert" label="More" icon={<Ellipsis />} width={250}>
+          {(close) => (
+            <>
+              <Item icon={<ArrowDownToLine />} hint={`${modKey}+Enter`} onClick={() => { c().setPageBreak().run(); close() }}>Page break</Item>
+              <Item icon={<FilePlus2 />} onClick={() => { c().setPageBreak().setPageBreak().run(); close() }}>Blank page</Item>
+              <Item icon={<BookOpen />} onClick={() => { c().insertContentAt(0, '<p data-style="title">Document title</p><p data-style="subtitle">Subtitle or author</p><div data-page-break></div>').run(); close() }}>Cover page</Item>
+              <MenuSep />
+              <Item icon={<ListTree />} onClick={() => { c().insertTableOfContents().run(); close() }}>Table of contents</Item>
+              <Item icon={<Superscript />} onClick={() => { c().insertFootnote('').run(); close() }}>Footnote</Item>
+              <Item icon={<Bookmark />} onClick={() => { close(); openDialog({ kind: 'bookmark' }) }}>Bookmark…</Item>
+              <Item icon={<Link2 />} onClick={() => { close(); openDialog({ kind: 'crossref' }) }}>Cross-reference…</Item>
+              <MenuSep />
+              <Item icon={<LetterText />} onClick={() => { c().setDropCap(!editor.getAttributes('paragraph').dropCap).run(); close() }}>Drop cap</Item>
+              <Item icon={<Minus />} onClick={() => { c().setHorizontalRule().run(); close() }}>Horizontal line</Item>
+              <MenuSep />
+              <MenuLabel>Date and time</MenuLabel>
+              {dates.map((d) => <Item key={d} onClick={() => { c().insertContent(d).run(); close() }}>{d}</Item>)}
+            </>
+          )}
+        </Menu>
+      </G>
     </>
   )
+}
+
+function MusicIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
 }
 
 // ---------------------------------------------------------------------------
 // Design: document themes and page background
 
+const WATERMARKS = ['CONFIDENTIAL', 'DRAFT', 'DO NOT COPY', 'SAMPLE', 'URGENT', 'ASAP']
+
+function PageBackground({ page, setPage, openDialog }: Pick<RibbonProps, 'page' | 'setPage' | 'openDialog'>) {
+  return (
+    <G label="Page background">
+      <ColorButton title="Page colour" icon={<PaintBucket />} noneLabel="No colour" value={page.pageColor} onPick={(v) => setPage({ ...page, pageColor: v })} />
+      <Menu title="Watermark" label="Watermark" icon={<Stamp />} on={!!page.watermark?.text} width={220}>
+        {(close) => (
+          <>
+            {WATERMARKS.map((w) => (
+              <Item key={w} on={page.watermark?.text === w} onClick={() => { setPage({ ...page, watermark: { text: w, color: '#c0c0c0', opacity: 0.45, diagonal: true } }); close() }}>{w}</Item>
+            ))}
+            <MenuSep />
+            <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'background' }) }}>Custom watermark…</Item>
+            <Item icon={<X />} onClick={() => { setPage({ ...page, watermark: null }); close() }}>Remove watermark</Item>
+          </>
+        )}
+      </Menu>
+      <Menu title="Page borders" label="Borders" icon={<Square />} on={!!page.pageBorder} width={250}>
+        {(close) => (
+          <>
+            {(['solid', 'double', 'dashed', 'dotted'] as const).map((st) => (
+              <Item key={st} on={page.pageBorder?.style === st} onClick={() => { setPage({ ...page, pageBorder: { color: '#404040', width: st === 'double' ? 3 : 1.5, ...page.pageBorder, style: st } }); close() }}>
+                <span className="pb-sample" style={{ borderStyle: st }} /> {st[0].toUpperCase() + st.slice(1)}
+              </Item>
+            ))}
+            <Item icon={<X />} onClick={() => { setPage({ ...page, pageBorder: null }); close() }}>No border</Item>
+            <MenuSep />
+            <MenuLabel>Border colour</MenuLabel>
+            <ColorPanel noneLabel="Automatic" value={page.pageBorder?.color} onPick={(col) => { setPage({ ...page, pageBorder: { style: 'solid', width: 1.5, ...page.pageBorder, color: col || '#404040' } }); close() }} />
+          </>
+        )}
+      </Menu>
+    </G>
+  )
+}
+
 function DesignTab(props: RibbonProps) {
-  const { applyDocTheme, openDialog, docStyles, page, setPage } = props
+  const { applyDocTheme, openDialog, docStyles } = props
   const themes = loadDocThemes()
-  const cur = docStyles.h1?.font
   return (
     <>
-      <Group label="Document themes" launcher={() => openDialog({ kind: 'themes', tab: 'doc' })} launcherTitle="Create and manage document themes">
+      <G label="Document themes">
         <div className="doc-theme-row">
           {themes.map((t) => (
-            <button key={t.id} className={`doc-theme-chip ${cur === t.headingFont && docStyles.h1?.color === t.heading ? 'on' : ''}`} title={`${t.name}: apply to this document`} onClick={() => applyDocTheme(t)}>
+            <button key={t.id} className={`doc-theme-chip ${docStyles.h1?.font === t.headingFont && docStyles.h1?.color === t.heading ? 'on' : ''}`} title={`Apply the ${t.name} theme to this document`} onClick={() => applyDocTheme(t)}>
               <span className="dt-h" style={{ fontFamily: t.headingFont, color: t.heading }}>Aa</span>
-              <span className="dt-colors">{[t.heading, t.accent, t.text].map((c, i) => <i key={i} style={{ background: c }} />)}</span>
               <em>{t.name}</em>
             </button>
           ))}
         </div>
-        <Col>
-          <B title="Save this document's look as a theme" label="Save theme" wide onClick={() => openDialog({ kind: 'themes', tab: 'doc' })}>💾</B>
-          <B title="Styles" label="Styles" wide onClick={() => openDialog({ kind: 'manageStyles' })}>¶</B>
-        </Col>
-      </Group>
-      <Group label="Page background">
-        <div className="rb-colorbig">
-          <ColorButton title="Page colour" icon={<span className="big-ico">🎨</span>} noneLabel="No colour" value={page.pageColor} onPick={(v) => setPage({ ...page, pageColor: v })} />
-          <span className="rb-label">Page colour</span>
-        </div>
-        <B big title="Watermark and page borders" label="Watermark" onClick={() => openDialog({ kind: 'pageSetup', tab: 'background' })}><span className="big-ico wm">W</span></B>
-      </Group>
+        <B title="Create, save and manage document themes" label="Themes" onClick={() => openDialog({ kind: 'themes', tab: 'doc' })} icon={<Palette />} />
+        <B title="Manage styles" label="Styles" onClick={() => openDialog({ kind: 'manageStyles' })} icon={<Type />} />
+      </G>
+      <PageBackground {...props} />
     </>
   )
 }
 
 // ---------------------------------------------------------------------------
 // Layout
-
-const WATERMARKS = ['CONFIDENTIAL', 'DRAFT', 'DO NOT COPY', 'SAMPLE', 'URGENT', 'ASAP']
 
 function LayoutTab({ editor, page, setPage, openDialog }: RibbonProps) {
   const c = () => editor.chain().focus()
@@ -643,40 +659,40 @@ function LayoutTab({ editor, page, setPage, openDialog }: RibbonProps) {
   })
   return (
     <>
-      <Group label="Page setup" launcher={() => openDialog({ kind: 'pageSetup' })} launcherTitle="Page setup dialog">
-        <Menu big title="Margins" label="Margins" icon={<span className="big-ico">⬚</span>}>
+      <G label="Page setup">
+        <Menu title="Margins" label="Margins" icon={<Ruler />} width={280}>
           {(close) => (
             <>
               {MARGIN_PRESETS.map((x) => (
-                <Item key={x.name} on={JSON.stringify(x.m) === JSON.stringify(m)} onClick={() => { setPage({ ...page, margins: x.m }); close() }}>
-                  <b>{x.name}</b> <span className="muted small">T {x.m.top} · B {x.m.bottom} · L {x.m.left} · R {x.m.right} cm</span>
+                <Item key={x.name} on={JSON.stringify(x.m) === JSON.stringify(m)} onClick={() => { setPage({ ...page, margins: x.m }); close() }} hint={`${x.m.top} · ${x.m.bottom} · ${x.m.left} · ${x.m.right} cm`}>
+                  {x.name}
                 </Item>
               ))}
               <MenuSep />
-              <Item onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'margins' }) }}>Custom margins…</Item>
+              <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'margins' }) }}>Custom margins…</Item>
             </>
           )}
         </Menu>
-        <Menu big title="Orientation" label="Orientation" icon={<span className="big-ico">{page.landscape ? '▭' : '▯'}</span>}>
+        <Menu title="Orientation" label={page.landscape ? 'Landscape' : 'Portrait'} icon={<RectangleHorizontal style={{ transform: page.landscape ? undefined : 'rotate(90deg)' }} />} width={180}>
           {(close) => (
             <>
-              <Item on={!page.landscape} onClick={() => { setPage({ ...page, landscape: false }); close() }}>▯ Portrait</Item>
-              <Item on={page.landscape} onClick={() => { setPage({ ...page, landscape: true }); close() }}>▭ Landscape</Item>
+              <Item on={!page.landscape} onClick={() => { setPage({ ...page, landscape: false }); close() }}>Portrait</Item>
+              <Item on={page.landscape} onClick={() => { setPage({ ...page, landscape: true }); close() }}>Landscape</Item>
             </>
           )}
         </Menu>
-        <Menu big title="Size" label="Size" icon={<span className="big-ico">🗎</span>}>
+        <Menu title="Paper size" label={page.size} icon={<Maximize2 />} width={240}>
           {(close) => (
             <>
               {Object.entries(PAGE_MM).map(([k, d]) => (
-                <Item key={k} on={page.size === k} onClick={() => { setPage({ ...page, size: k as PaperSize }); close() }}><b>{k}</b> <span className="muted small">{d.w} × {d.h} mm</span></Item>
+                <Item key={k} on={page.size === k} onClick={() => { setPage({ ...page, size: k as PaperSize }); close() }} hint={`${d.w} × ${d.h} mm`}>{k}</Item>
               ))}
               <MenuSep />
-              <Item onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'paper' }) }}>Custom paper size…</Item>
+              <Item icon={<Settings2 />} onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'paper' }) }}>Custom paper size…</Item>
             </>
           )}
         </Menu>
-        <Menu big title="Columns" label="Columns" icon={<span className="big-ico">▥</span>}>
+        <Menu title="Columns" label="Columns" icon={<Columns2 />} width={230}>
           {(close) => (
             <>
               {[1, 2, 3, 4].map((n) => <Item key={n} on={p.cols === n} onClick={() => { c().setColumns(n).run(); close() }}>{['One', 'Two', 'Three', 'Four'][n - 1]}</Item>)}
@@ -686,62 +702,28 @@ function LayoutTab({ editor, page, setPage, openDialog }: RibbonProps) {
             </>
           )}
         </Menu>
-        <Menu big title="Breaks" label="Breaks" icon={<span className="big-ico">⤓</span>}>
+        <Menu title="Breaks" label="Breaks" icon={<ArrowDownToLine />} width={260}>
           {(close) => (
             <>
-              <Item onClick={() => { c().setPageBreak().run(); close() }}>Page break <span className="muted small">{modKey}+Enter</span></Item>
+              <Item hint={`${modKey}+Enter`} onClick={() => { c().setPageBreak().run(); close() }}>Page break</Item>
               <Item onClick={() => { c().setParagraphFormat({ pageBreakBefore: true }).run(); close() }}>Start this paragraph on a new page</Item>
               <Item onClick={() => { c().setParagraphFormat({ keepNext: true }).run(); close() }}>Keep with next</Item>
-              <Item onClick={() => { c().insertContent('<p></p>').setTextAttr('hidden', null).run(); close() }}>Paragraph break</Item>
             </>
           )}
         </Menu>
-      </Group>
-      <Group label="Paragraph" launcher={() => openDialog({ kind: 'paragraph' })}>
-        <Col>
-          <div className="rb-mini-label">Indent</div>
-          <NumField label="Left" value={p.indent} unit="cm" step={0.25} onCommit={(v) => c().setParagraphFormat({ indent: v || 0 }).run()} />
-          <NumField label="Right" value={p.right} unit="cm" step={0.25} onCommit={(v) => c().setParagraphFormat({ rightIndent: v || null }).run()} />
-        </Col>
-        <Col>
-          <div className="rb-mini-label">Spacing</div>
-          <NumField label="Before" value={p.before} unit="pt" step={6} onCommit={(v) => c().setParagraphFormat({ spaceBefore: v ?? undefined }).run()} />
-          <NumField label="After" value={p.after} unit="pt" step={6} onCommit={(v) => c().setParagraphFormat({ spaceAfter: v ?? undefined }).run()} />
-        </Col>
-      </Group>
-      <Group label="Page background">
-        <Menu big title="Watermark" label="Watermark" icon={<span className="big-ico wm">W</span>}>
-          {(close) => (
-            <>
-              {WATERMARKS.map((w) => (
-                <Item key={w} on={page.watermark?.text === w} onClick={() => { setPage({ ...page, watermark: { text: w, color: '#c0c0c0', opacity: 0.45, diagonal: true } }); close() }}>{w}</Item>
-              ))}
-              <MenuSep />
-              <Item onClick={() => { close(); openDialog({ kind: 'pageSetup', tab: 'background' }) }}>Custom watermark…</Item>
-              <Item onClick={() => { setPage({ ...page, watermark: null }); close() }}>Remove watermark</Item>
-            </>
-          )}
-        </Menu>
-        <div className="rb-colorbig">
-          <ColorButton title="Page colour" icon={<span className="big-ico">🎨</span>} noneLabel="No colour" value={page.pageColor} onPick={(v) => setPage({ ...page, pageColor: v })} />
-          <span className="rb-label">Page colour</span>
-        </div>
-        <Menu big title="Page borders" label="Page borders" icon={<span className="big-ico">⧠</span>}>
-          {(close) => (
-            <>
-              {(['solid', 'double', 'dashed', 'dotted'] as const).map((st) => (
-                <Item key={st} on={page.pageBorder?.style === st} onClick={() => { setPage({ ...page, pageBorder: { color: '#404040', width: st === 'double' ? 3 : 1.5, ...page.pageBorder, style: st } }); close() }}>
-                  <span className="pb-sample" style={{ borderStyle: st }} /> {st[0].toUpperCase() + st.slice(1)}
-                </Item>
-              ))}
-              <Item onClick={() => { setPage({ ...page, pageBorder: null }); close() }}>None</Item>
-              <MenuSep />
-              <MenuLabel>Border colour</MenuLabel>
-              <ColorPanel noneLabel="Automatic" value={page.pageBorder?.color} onPick={(col) => { setPage({ ...page, pageBorder: { style: 'solid', width: 1.5, ...page.pageBorder, color: col || '#404040' } }); close() }} />
-            </>
-          )}
-        </Menu>
-      </Group>
+        <B title="Page setup: margins, paper, header and footer, background" label="Page setup" onClick={() => openDialog({ kind: 'pageSetup' })} icon={<Settings2 />} />
+      </G>
+      <G label="Indent">
+        <span className="rb-caption">Indent</span>
+        <NumField label="Left indent" icon={<IndentIncrease />} value={p.indent} unit="cm" step={0.25} onCommit={(v) => c().setParagraphFormat({ indent: v || 0 }).run()} />
+        <NumField label="Right indent" icon={<IndentDecrease />} value={p.right} unit="cm" step={0.25} onCommit={(v) => c().setParagraphFormat({ rightIndent: v || null }).run()} />
+      </G>
+      <G label="Spacing">
+        <span className="rb-caption">Spacing</span>
+        <NumField label="Space before" icon={<BetweenHorizontalStart style={{ transform: 'scaleY(-1)' }} />} value={p.before} unit="pt" step={6} onCommit={(v) => c().setParagraphFormat({ spaceBefore: v ?? undefined }).run()} />
+        <NumField label="Space after" icon={<BetweenHorizontalStart />} value={p.after} unit="pt" step={6} onCommit={(v) => c().setParagraphFormat({ spaceAfter: v ?? undefined }).run()} />
+        <B title="Paragraph settings" onClick={() => openDialog({ kind: 'paragraph' })} icon={<Settings2 />} />
+      </G>
     </>
   )
 }
@@ -760,21 +742,17 @@ function ReferencesTab({ editor, openDialog }: RibbonProps) {
   }
   return (
     <>
-      <Group label="Table of contents">
-        <B big title="Table of contents (updates by itself)" label="Contents" onClick={() => c().insertTableOfContents().run()}><span className="big-ico">☰</span></B>
-      </Group>
-      <Group label="Footnotes">
-        <B big title="Insert footnote" label="Footnote" onClick={() => c().insertFootnote('').run()}><span className="big-ico">¹</span></B>
-      </Group>
-      <Group label="Captions">
-        <Menu big title="Insert caption" label="Caption" icon={<span className="big-ico">🏷</span>}>
+      <G label="Contents and notes">
+        <B title="Table of contents (updates by itself)" label="Contents" onClick={() => c().insertTableOfContents().run()} icon={<ListTree />} />
+        <B title={`Insert footnote (${modKey}+Alt+F)`} label="Footnote" onClick={() => c().insertFootnote('').run()} icon={<Superscript />} />
+        <Menu title="Insert caption" label="Caption" icon={<Captions />} width={200}>
           {(close) => (['Figure', 'Table', 'Equation'] as const).map((k) => <Item key={k} onClick={() => { caption(k); close() }}>{k} caption</Item>)}
         </Menu>
-      </Group>
-      <Group label="Links">
-        <B big title="Bookmark" label="Bookmark" onClick={() => openDialog({ kind: 'bookmark' })}><span className="big-ico">🔖</span></B>
-        <B big title="Cross-reference" label="Cross-ref" onClick={() => openDialog({ kind: 'crossref' })}><span className="big-ico">↪</span></B>
-      </Group>
+      </G>
+      <G label="Links">
+        <B title="Bookmark" label="Bookmark" onClick={() => openDialog({ kind: 'bookmark' })} icon={<Bookmark />} />
+        <B title="Cross-reference" label="Cross-reference" onClick={() => openDialog({ kind: 'crossref' })} icon={<Link2 />} />
+      </G>
     </>
   )
 }
@@ -800,25 +778,23 @@ function ReviewTab({ editor, app, openDialog }: RibbonProps) {
   }
   return (
     <>
-      <Group label="Proofing">
-        <B big title="Spelling: underline misspelled words" label="Spelling" on={spell} onClick={() => { editor.view.dom.setAttribute('spellcheck', String(!spell)); setSpell(!spell) }}><span className="big-ico">ab✓</span></B>
-        <B big title="Word count" label="Word count" onClick={count}><span className="big-ico">123</span></B>
-      </Group>
-      <Group label="Comments">
-        <B big title="New comment" label="New" onClick={app.addComment}><span className="big-ico">💬</span></B>
-        <B big title="Show comments" label="Show all" onClick={app.showComments}><span className="big-ico">🗨</span></B>
-      </Group>
-      <Group label="Tracking">
-        <B big title={`Track changes (${modKey}+Shift+E)`} label="Track changes" on={t.tracking} onClick={() => { editor.chain().focus().setTrackChanges(!t.tracking).run(); if (!t.tracking) app.showChanges() }}><span className="big-ico">✎</span></B>
-        <Col>
-          <B title="Accept all changes" label="Accept all" wide onClick={() => editor.chain().focus().acceptAllChanges().run()}>✓</B>
-          <B title="Reject all changes" label="Reject all" wide onClick={() => editor.chain().focus().rejectAllChanges().run()}>✕</B>
-          <B title="Changes panel" label="Review pane" wide onClick={app.showChanges}>☰</B>
-        </Col>
-      </Group>
-      <Group label="History">
-        <B big title="Version history" label="Versions" onClick={app.showHistory}><span className="big-ico">🕘</span></B>
-      </Group>
+      <G label="Proofing">
+        <B title="Underline misspelled words" label="Spelling" on={spell} onClick={() => { editor.view.dom.setAttribute('spellcheck', String(!spell)); setSpell(!spell) }} icon={<SpellCheck />} />
+        <B title="Word count" label="Word count" onClick={count} icon={<Text />} />
+      </G>
+      <G label="Comments">
+        <B title={`New comment (${modKey}+Alt+M)`} label="New comment" onClick={app.addComment} icon={<MessageSquarePlus />} />
+        <B title="Show comments" label="Comments" onClick={app.showComments} icon={<MessagesSquare />} />
+      </G>
+      <G label="Tracking">
+        <B title={`Track changes (${modKey}+Shift+E)`} label="Track changes" on={t.tracking} onClick={() => { editor.chain().focus().setTrackChanges(!t.tracking).run(); if (!t.tracking) app.showChanges() }} icon={<FileDiff />} />
+        <B title="Accept all changes" label="Accept all" onClick={() => editor.chain().focus().acceptAllChanges().run()} icon={<Check />} />
+        <B title="Reject all changes" label="Reject all" onClick={() => editor.chain().focus().rejectAllChanges().run()} icon={<X />} />
+        <B title="Show the changes panel" label="Changes" onClick={app.showChanges} icon={<PanelRight />} />
+      </G>
+      <G label="History">
+        <B title="Version history" label="Versions" onClick={app.showHistory} icon={<FileClock />} />
+      </G>
     </>
   )
 }
@@ -828,35 +804,35 @@ function ReviewTab({ editor, app, openDialog }: RibbonProps) {
 
 function ViewTab({ view, setView, setZoom, appThemeId, useAppTheme, openDialog }: RibbonProps) {
   const themes = loadAppThemes()
+  const cur = themes.find((t) => t.id === appThemeId) || themes[0]
   return (
     <>
-      <Group label="App theme" launcher={() => openDialog({ kind: 'themes', tab: 'app' })} launcherTitle="Create and manage app themes">
-        <div className="app-theme-row">
-          {themes.map((t) => (
-            <button key={t.id} className={`app-theme-chip ${appThemeId === t.id ? 'on' : ''}`} title={t.name} onClick={() => useAppTheme(t)}>
-              <span style={{ background: t.colors.bg }}><i style={{ background: t.colors.page }} /><b style={{ background: t.colors.accent }} /></span>
-              <em>{t.name}</em>
-            </button>
-          ))}
-        </div>
-        <B big title="Create your own app theme" label="Customize" onClick={() => openDialog({ kind: 'themes', tab: 'app' })}><span className="big-ico">🎨</span></B>
-      </Group>
-      <Group label="Show">
-        <Col>
-          <label className="rb-check"><input type="checkbox" checked={view.outline} onChange={() => setView('outline')} /> Navigation pane</label>
-          <label className="rb-check"><input type="checkbox" checked={view.side} onChange={() => setView('side')} /> Format pane</label>
-          <label className="rb-check"><input type="checkbox" checked={view.marks} onChange={() => setView('marks')} /> Formatting marks</label>
-        </Col>
-      </Group>
-      <Group label="Mode">
-        <B big title={`Focus mode (${modKey}+Shift+F)`} label="Focus" on={view.focus} onClick={() => setView('focus')}><span className="big-ico">◎</span></B>
-      </Group>
-      <Group label="Zoom">
-        <B big title="Zoom out" label="Out" onClick={() => setZoom(Math.max(0.3, +(view.zoom - 0.1).toFixed(1)))}><span className="big-ico">−</span></B>
-        <B big title="100%" label="100%" on={!view.fit && view.zoom === 1} onClick={() => setZoom(1)}><span className="big-ico">1:1</span></B>
-        <B big title="Fit page width" label="Page width" on={view.fit} onClick={() => setZoom('fit')}><span className="big-ico">↔</span></B>
-        <B big title="Zoom in" label="In" onClick={() => setZoom(Math.min(3, +(view.zoom + 0.1).toFixed(1)))}><span className="big-ico">+</span></B>
-      </Group>
+      <G label="App theme">
+        <Menu title="Folio's colours" label={cur.name} icon={<span className="theme-dot" style={{ background: cur.colors.bg, borderColor: cur.colors.line }}><i style={{ background: cur.colors.accent }} /></span>} width={240}>
+          {(close) => (
+            <>
+              <MenuLabel>App theme</MenuLabel>
+              {themes.map((t) => (
+                <Item key={t.id} on={appThemeId === t.id} icon={<span className="theme-dot" style={{ background: t.colors.bg, borderColor: t.colors.line }}><i style={{ background: t.colors.accent }} /></span>} onClick={() => { useAppTheme(t); close() }}>{t.name}</Item>
+              ))}
+              <MenuSep />
+              <Item icon={<Palette />} onClick={() => { close(); openDialog({ kind: 'themes', tab: 'app' }) }}>Create your own theme…</Item>
+            </>
+          )}
+        </Menu>
+      </G>
+      <G label="Show">
+        <B title="Navigation pane (outline)" label="Outline" on={view.outline} onClick={() => setView('outline')} icon={<PanelLeft />} />
+        <B title="Side pane: format, comments and changes" label="Side pane" on={view.side} onClick={() => setView('side')} icon={<PanelRight />} />
+        <B title="Formatting marks" label="Marks" on={view.marks} onClick={() => setView('marks')} icon={<Pilcrow />} />
+        <B title={`Focus mode (${modKey}+Shift+F)`} label="Focus" on={view.focus} onClick={() => setView('focus')} icon={<Focus />} />
+      </G>
+      <G label="Zoom">
+        <B title="Zoom out" onClick={() => setZoom(Math.max(0.3, +(view.zoom - 0.1).toFixed(1)))} icon={<ZoomOut />} />
+        <button className={`rb-btn labeled zoom-pct ${!view.fit && view.zoom === 1 ? 'on' : ''}`} title="Zoom to 100%" onClick={() => setZoom(1)}>{Math.round(view.zoom * 100)}%</button>
+        <B title="Zoom in" onClick={() => setZoom(Math.min(3, +(view.zoom + 0.1).toFixed(1)))} icon={<ZoomIn />} />
+        <B title="Fit the page to the window" label="Page width" on={view.fit} onClick={() => setZoom('fit')} icon={<MoveHorizontal />} />
+      </G>
     </>
   )
 }
@@ -868,21 +844,19 @@ function AddonsTab({ addons, runAddon, openDialog }: RibbonProps) {
   const on = addons.filter((a) => a.enabled)
   return (
     <>
-      <Group label="My add-ons">
+      <G label="My add-ons">
         {on.length === 0 && <span className="muted small rb-note">No add-ons turned on.</span>}
-        <div className="addon-buttons">
-          {on.map((a) => (
-            <button key={a.id} className="rb-btn big addon" title={`${a.name}${a.description ? `: ${a.description}` : ''}${a.shortcut ? ` (${a.shortcut})` : ''}`} onClick={() => runAddon(a)}
-              onContextMenu={(e) => { e.preventDefault(); openDialog({ kind: 'addons', editId: a.id }) }}>
-              <span className="rb-ico"><span className="big-ico">{a.icon || '★'}</span></span><span className="rb-label">{a.name}</span>
-            </button>
-          ))}
-        </div>
-      </Group>
-      <Group label="Customize">
-        <B big title="Create an add-on" label="New add-on" onClick={() => openDialog({ kind: 'addons', editId: 'new' })}><span className="big-ico">＋</span></B>
-        <B big title="Manage, import and share add-ons" label="Manage" onClick={() => openDialog({ kind: 'addons' })}><span className="big-ico">⚙</span></B>
-      </Group>
+        {on.map((a) => (
+          <button key={a.id} className="rb-btn labeled addon" title={`${a.name}${a.description ? `: ${a.description}` : ''}${a.shortcut ? ` (${a.shortcut})` : ''}`} onClick={() => runAddon(a)}
+            onContextMenu={(e) => { e.preventDefault(); openDialog({ kind: 'addons', editId: a.id }) }}>
+            <span className="addon-ico">{a.icon || '★'}</span><span className="rb-label">{a.name}</span>
+          </button>
+        ))}
+      </G>
+      <G label="Customize">
+        <B title="Create an add-on" label="New add-on" onClick={() => openDialog({ kind: 'addons', editId: 'new' })} icon={<Plus />} />
+        <B title="Manage, import and share add-ons" label="Manage" onClick={() => openDialog({ kind: 'addons' })} icon={<Puzzle />} />
+      </G>
     </>
   )
 }
@@ -905,75 +879,90 @@ function TableTab({ editor }: RibbonProps) {
       return { style: (a.tableStyle as string) || '', banded: !!a.banded, borders: (a.borders as string) || 'all', borderColor: (a.borderColor as string) || null, align: (a.tableAlign as string) || 'left', cellBg: (cell.background as string) || null, valign: (cell.verticalAlign as string) || 'top', col, header }
     },
   })
+  const cur = TABLE_STYLES.find((s) => s.id === t.style)
   return (
     <>
-      <Group label="Table styles">
-        <div className="ts-gallery">
-          <button className={`ts-card ${!t.style ? 'on' : ''}`} title="No style" onClick={() => c().setTableAttr('tableStyle', null).run()}><TsPreview /></button>
-          {TABLE_STYLES.map((s) => (
-            <button key={s.id} className={`ts-card ${t.style === s.id ? 'on' : ''}`} title={s.name} onClick={() => c().setTableAttr('tableStyle', s.id).run()}><TsPreview s={s} /></button>
-          ))}
-        </div>
-        <Col>
-          <label className="rb-check"><input type="checkbox" checked={t.header} onChange={() => c().toggleHeaderRow().run()} /> Header row</label>
-          <label className="rb-check"><input type="checkbox" checked={t.banded} onChange={() => c().setTableAttr('banded', t.banded ? null : true).run()} /> Banded rows</label>
-          <label className="rb-check"><input type="checkbox" checked={t.borders !== 'none'} onChange={() => c().setTableAttr('borders', t.borders === 'none' ? 'all' : 'none').run()} /> Borders</label>
-        </Col>
-      </Group>
-      <Group label="Borders and shading">
-        <Col>
-          <ColorButton title="Cell shading" icon={<span className="pail">▧</span>} noneLabel="No colour" value={t.cellBg} onPick={(v) => c().setCellAttribute2('background', v).run()} />
-          <ColorButton title="Border colour" icon={<span>▦</span>} value={t.borderColor} onPick={(v) => c().setTableAttr('borderColor', v).run()} />
-        </Col>
-        <Menu title="Borders" icon="⊞" label="Borders" wide>
-          {(close) => [['all', 'All borders'], ['outer', 'Outside borders'], ['horizontal', 'Horizontal lines only'], ['none', 'No borders']].map(([v, l]) => (
-            <Item key={v} on={t.borders === v} onClick={() => { c().setTableAttr('borders', v).run(); close() }}>{l}</Item>
-          ))}
+      <G label="Table style">
+        <Menu title="Table style" label="Style" icon={<TsPreview s={cur} small />} width={250}>
+          {(close) => (
+            <>
+              <MenuLabel>Table styles</MenuLabel>
+              <div className="ts-gallery">
+                <button className={`ts-card ${!t.style ? 'on' : ''}`} title="No style" onClick={() => { c().setTableAttr('tableStyle', null).run(); close() }}><TsPreview /></button>
+                {TABLE_STYLES.map((s) => (
+                  <button key={s.id} className={`ts-card ${t.style === s.id ? 'on' : ''}`} title={s.name} onClick={() => { c().setTableAttr('tableStyle', s.id).run(); close() }}><TsPreview s={s} /></button>
+                ))}
+              </div>
+            </>
+          )}
         </Menu>
-      </Group>
-      <Group label="Rows and columns">
-        <Col>
-          <B title="Insert row above" label="Row above" wide onClick={() => c().addRowBefore().run()}>⬆</B>
-          <B title="Insert row below" label="Row below" wide onClick={() => c().addRowAfter().run()}>⬇</B>
-          <B title="Delete row" label="Delete row" wide onClick={() => c().deleteRow().run()}>⊖</B>
-        </Col>
-        <Col>
-          <B title="Insert column left" label="Column left" wide onClick={() => c().addColumnBefore().run()}>⬅</B>
-          <B title="Insert column right" label="Column right" wide onClick={() => c().addColumnAfter().run()}>➡</B>
-          <B title="Delete column" label="Delete column" wide onClick={() => c().deleteColumn().run()}>⊖</B>
-        </Col>
-        <B big title="Delete table" label="Delete table" onClick={() => c().deleteTable().run()}><span className="big-ico">🗑</span></B>
-      </Group>
-      <Group label="Merge">
-        <Col>
-          <B title="Merge cells" label="Merge" wide onClick={() => c().mergeCells().run()}>⊟</B>
-          <B title="Split cell" label="Split" wide onClick={() => c().splitCell().run()}>⊞</B>
-        </Col>
-      </Group>
-      <Group label="Alignment">
-        <Col>
-          <Row>
-            {(['top', 'middle', 'bottom'] as const).map((v) => <B key={v} title={`Align cell ${v}`} on={t.valign === v} onClick={() => c().setCellAttribute2('verticalAlign', v).run()}>{v === 'top' ? '⤒' : v === 'middle' ? '↕' : '⤓'}</B>)}
-          </Row>
-          <Row>
-            {(['left', 'center', 'right'] as const).map((v) => <B key={v} title={`Table ${v}`} on={t.align === v} onClick={() => c().setTableAttr('tableAlign', v === 'left' ? null : v).run()}><AlignIcon kind={v} /></B>)}
-          </Row>
-        </Col>
-      </Group>
-      <Group label="Data">
-        <B big title="Sort A to Z by this column" label="Sort A→Z" onClick={() => c().sortTable(t.col, false).run()}><span className="big-ico">⇣</span></B>
-        <B big title="Sort Z to A by this column" label="Sort Z→A" onClick={() => c().sortTable(t.col, true).run()}><span className="big-ico">⇡</span></B>
-      </Group>
+        <B title="Header row" label="Header row" on={t.header} onClick={() => c().toggleHeaderRow().run()} icon={<PanelsTopLeft />} />
+        <B title="Banded rows" label="Banded" on={t.banded} onClick={() => c().setTableAttr('banded', t.banded ? null : true).run()} icon={<Rows3 />} />
+      </G>
+      <G label="Borders and shading">
+        <ColorButton title="Cell shading" icon={<PaintBucket />} noneLabel="No colour" value={t.cellBg} onPick={(v) => c().setCellAttribute2('background', v).run()} />
+        <Menu title="Table borders" icon={<Grid2x2 />} width={250}>
+          {(close) => (
+            <>
+              {[['all', 'All borders'], ['outer', 'Outside borders'], ['horizontal', 'Horizontal lines only'], ['none', 'No borders']].map(([v, l]) => (
+                <Item key={v} on={t.borders === v} onClick={() => { c().setTableAttr('borders', v).run(); close() }}>{l}</Item>
+              ))}
+              <MenuSep />
+              <MenuLabel>Border colour</MenuLabel>
+              <ColorPanel noneLabel="Automatic" value={t.borderColor} onPick={(v) => { c().setTableAttr('borderColor', v).run(); close() }} />
+            </>
+          )}
+        </Menu>
+      </G>
+      <G label="Rows and columns">
+        <Menu title="Insert rows and columns" label="Insert" icon={<Plus />} width={210}>
+          {(close) => (
+            <>
+              <Item icon={<Rows3 />} onClick={() => { c().addRowBefore().run(); close() }}>Row above</Item>
+              <Item icon={<Rows3 />} onClick={() => { c().addRowAfter().run(); close() }}>Row below</Item>
+              <Item icon={<Columns3 />} onClick={() => { c().addColumnBefore().run(); close() }}>Column left</Item>
+              <Item icon={<Columns3 />} onClick={() => { c().addColumnAfter().run(); close() }}>Column right</Item>
+            </>
+          )}
+        </Menu>
+        <Menu title="Delete rows, columns or the table" label="Delete" icon={<Trash2 />} width={210}>
+          {(close) => (
+            <>
+              <Item onClick={() => { c().deleteRow().run(); close() }}>Delete row</Item>
+              <Item onClick={() => { c().deleteColumn().run(); close() }}>Delete column</Item>
+              <MenuSep />
+              <Item icon={<Trash2 />} onClick={() => { c().deleteTable().run(); close() }}>Delete table</Item>
+            </>
+          )}
+        </Menu>
+        <B title="Merge cells" onClick={() => c().mergeCells().run()} icon={<TableCellsMerge />} />
+        <B title="Split cell" onClick={() => c().splitCell().run()} icon={<TableCellsSplit />} />
+      </G>
+      <G label="Alignment">
+        <Menu title="Cell and table alignment" label="Align" icon={<AlignVerticalJustifyCenter />} width={220}>
+          {(close) => (
+            <>
+              <MenuLabel>Text in cell</MenuLabel>
+              {(['top', 'middle', 'bottom'] as const).map((v) => <Item key={v} on={t.valign === v} onClick={() => { c().setCellAttribute2('verticalAlign', v).run(); close() }}>{v[0].toUpperCase() + v.slice(1)}</Item>)}
+              <MenuSep />
+              <MenuLabel>Table on the page</MenuLabel>
+              {(['left', 'center', 'right'] as const).map((v) => <Item key={v} on={t.align === v} icon={ALIGN_ICONS[v]} onClick={() => { c().setTableAttr('tableAlign', v === 'left' ? null : v).run(); close() }}>{v === 'center' ? 'Centre' : v[0].toUpperCase() + v.slice(1)}</Item>)}
+            </>
+          )}
+        </Menu>
+        <B title="Sort A to Z by this column" onClick={() => c().sortTable(t.col, false).run()} icon={<ArrowDownAZ />} />
+        <B title="Sort Z to A by this column" onClick={() => c().sortTable(t.col, true).run()} icon={<ArrowUpAZ />} />
+      </G>
     </>
   )
 }
 
-function TsPreview({ s }: { s?: (typeof TABLE_STYLES)[number] }) {
+function TsPreview({ s, small }: { s?: (typeof TABLE_STYLES)[number]; small?: boolean }) {
   return (
-    <svg width="44" height="32" viewBox="0 0 44 32" aria-hidden>
+    <svg width={small ? 18 : 44} height={small ? 14 : 32} viewBox="0 0 44 32" aria-hidden className="ts-preview">
       {[0, 1, 2, 3].map((r) => [0, 1, 2].map((col) => (
         <rect key={`${r}${col}`} x={col * 14 + 1} y={r * 7.5 + 1} width="14" height="7.5"
-          fill={!s ? '#fff' : r === 0 ? s.header : s.band && r % 2 === 0 ? s.band : '#fff'} stroke={s ? s.border : '#999'} strokeWidth=".6" />
+          fill={!s ? 'transparent' : r === 0 ? s.header : s.band && r % 2 === 0 ? s.band : '#fff'} stroke={s ? s.border : 'currentColor'} strokeWidth={small ? 1.6 : 0.6} />
       )))}
     </svg>
   )
@@ -996,48 +985,42 @@ function PictureTab({ editor }: RibbonProps) {
   }
   return (
     <>
-      <Group label="Picture styles">
-        <Col>
-          <ColorButton title="Picture border" icon={<span>▭</span>} noneLabel="No border" value={a.border as string} onPick={(v) => set({ border: v })} />
-          <label className="rb-check"><input type="checkbox" checked={!!a.shadow} onChange={() => set({ shadow: a.shadow ? null : true })} /> Shadow</label>
-          <label className="rb-check"><input type="checkbox" checked={!!a.radius} onChange={() => set({ radius: a.radius ? null : 12 })} /> Rounded</label>
-        </Col>
-        <Menu big title="Colour" label="Colour" icon={<span className="big-ico">🎨</span>}>
+      <G label="Picture style">
+        <ColorButton title="Picture border" icon={<Square />} noneLabel="No border" value={a.border as string} onPick={(v) => set({ border: v })} />
+        <B title="Shadow" label="Shadow" on={!!a.shadow} onClick={() => set({ shadow: a.shadow ? null : true })} icon={<Sparkles />} />
+        <B title="Rounded corners" label="Rounded" on={!!a.radius} onClick={() => set({ radius: a.radius ? null : 12 })} icon={<SquareRoundCorner />} />
+        <Menu title="Colour" label="Colour" icon={<Droplet />} width={180}>
           {(close) => [['', 'Original'], ['gray', 'Greyscale'], ['sepia', 'Sepia'], ['bright', 'Brighter'], ['faded', 'Washout']].map(([v, l]) => (
             <Item key={l} on={(a.filter || '') === v} onClick={() => { set({ filter: v || null }); close() }}>{l}</Item>
           ))}
         </Menu>
-      </Group>
-      <Group label="Arrange">
-        <Menu big title="Wrap text" label="Wrap text" icon={<span className="big-ico">⧉</span>}>
+      </G>
+      <G label="Arrange">
+        <Menu title="Wrap text" label="Wrap" icon={<WrapText />} width={250}>
           {(close) => [['', 'In line with text'], ['left', 'Square, picture on the left'], ['right', 'Square, picture on the right']].map(([v, l]) => (
             <Item key={l} on={(a.wrap || '') === v} onClick={() => { set({ wrap: v || null }); close() }}>{l}</Item>
           ))}
         </Menu>
-        <Col>
-          <Row>
-            {(['left', 'center', 'right'] as const).map((v) => <B key={v} title={`Align ${v}`} on={a.align === v} onClick={() => set({ align: v, wrap: null })}><AlignIcon kind={v} /></B>)}
-          </Row>
-          <Row>
-            <B title="Rotate right 90°" onClick={() => set({ rotate: (rotate + 90) % 360 || null, flip: null })}>↻</B>
-            <B title="Rotate left 90°" onClick={() => set({ rotate: (rotate + 270) % 360 || null, flip: null })}>↺</B>
-            <B title="Flip horizontal" on={a.flip === 'h'} onClick={() => set({ flip: a.flip === 'h' ? null : 'h', rotate: null })}>⇋</B>
-            <B title="Flip vertical" on={a.flip === 'v'} onClick={() => set({ flip: a.flip === 'v' ? null : 'v', rotate: null })}>⇵</B>
-          </Row>
-        </Col>
-      </Group>
-      <Group label="Size">
-        <Col>
-          <NumField label="Width" value={a.width ? Math.round(+(a.width as number)) : null} unit="px" step={10} onCommit={(v) => set({ width: v || null, height: null })} />
-          <B title="Reset picture" label="Reset" wide onClick={() => set({ width: null, height: null, border: null, shadow: null, radius: null, rotate: null, flip: null, filter: null, wrap: null })}>⟲</B>
-        </Col>
-      </Group>
-      <Group label="Caption">
-        <B big title="Add a caption below" label="Caption" onClick={caption}><span className="big-ico">🏷</span></B>
-        <Col>
-          <label className="rb-field wide"><span>Alt text</span><input defaultValue={(a.alt as string) || ''} onBlur={(e) => set({ alt: e.target.value || null })} placeholder="Describe the picture" /></label>
-        </Col>
-      </Group>
+        {(['left', 'center', 'right'] as const).map((v) => <B key={v} title={`Align ${v}`} on={a.align === v} onClick={() => set({ align: v, wrap: null })} icon={ALIGN_ICONS[v]} />)}
+        <Menu title="Rotate and flip" icon={<RotateCw />} width={200}>
+          {(close) => (
+            <>
+              <Item onClick={() => { set({ rotate: (rotate + 90) % 360 || null, flip: null }); close() }}>Rotate right 90°</Item>
+              <Item onClick={() => { set({ rotate: (rotate + 270) % 360 || null, flip: null }); close() }}>Rotate left 90°</Item>
+              <Item on={a.flip === 'h'} icon={<FlipHorizontal2 />} onClick={() => { set({ flip: a.flip === 'h' ? null : 'h', rotate: null }); close() }}>Flip horizontal</Item>
+              <Item on={a.flip === 'v'} onClick={() => { set({ flip: a.flip === 'v' ? null : 'v', rotate: null }); close() }}>Flip vertical</Item>
+            </>
+          )}
+        </Menu>
+      </G>
+      <G label="Size">
+        <NumField label="Width" value={a.width ? Math.round(+(a.width as number)) : null} unit="px" step={10} width={56} onCommit={(v) => set({ width: v || null, height: null })} />
+        <B title="Reset picture" onClick={() => set({ width: null, height: null, border: null, shadow: null, radius: null, rotate: null, flip: null, filter: null, wrap: null })} icon={<Undo2 />} />
+      </G>
+      <G label="Caption">
+        <B title="Add a caption below" label="Caption" onClick={caption} icon={<Tag />} />
+        <label className="rb-field wide"><span className="rb-field-label">Alt text</span><input defaultValue={(a.alt as string) || ''} onBlur={(e) => set({ alt: e.target.value || null })} placeholder="Describe the picture" /></label>
+      </G>
     </>
   )
 }
@@ -1050,38 +1033,34 @@ function ShapeTab({ editor }: RibbonProps) {
   const set = (attrs: Record<string, unknown>) => editor.chain().focus().updateAttributes('shape', attrs).run()
   return (
     <>
-      <Group label="Shape styles">
-        <Col>
-          <ColorButton title="Shape fill" icon={<span className="pail">▧</span>} noneLabel="No fill" value={a.fill as string} onPick={(v) => set({ fill: v || 'none' })} />
-          <ColorButton title="Shape outline" icon={<span>▭</span>} noneLabel="No outline" value={a.stroke as string} onPick={(v) => set({ stroke: v || 'none' })} />
-          <ColorButton title="Text colour" icon={<b>A</b>} value={a.textColor as string} onPick={(v) => set({ textColor: v || '#000000' })} />
-        </Col>
-        <Col>
-          <NumField label="Outline" value={a.strokeWidth as number} unit="px" step={1} onCommit={(v) => set({ strokeWidth: v ?? 0 })} />
-        </Col>
-      </Group>
-      <Group label="Change shape">
-        <div className="shape-grid inline">
-          {SHAPES.map((sh) => (
-            <button key={sh.kind} title={sh.label} className={`shape-btn ${a.shape === sh.kind ? 'on' : ''}`} onClick={() => set({ shape: sh.kind })}
-              dangerouslySetInnerHTML={{ __html: shapeSvg({ shape: sh.kind, width: 22, height: sh.kind === 'line' ? 8 : 18, fill: '#4472c4', stroke: '#2f528f', strokeWidth: 1.2, text: '', textColor: '#fff' }) }} />
-          ))}
-        </div>
-      </Group>
-      <Group label="Text">
-        <label className="rb-field wide"><span>Text</span><input defaultValue={(a.text as string) || ''} key={String(a.text)} onBlur={(e) => set({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') set({ text: (e.target as HTMLInputElement).value }) }} placeholder="Text inside the shape" /></label>
-      </Group>
-      <Group label="Size and position">
-        <Col>
-          <NumField label="Width" value={a.width as number} unit="px" step={10} onCommit={(v) => set({ width: Math.max(10, v || 10) })} />
-          <NumField label="Height" value={a.height as number} unit="px" step={10} onCommit={(v) => set({ height: Math.max(6, v || 6) })} />
-        </Col>
-        <Menu title="Wrap text" label="Wrap" wide icon="⧉">
+      <G label="Shape style">
+        <Menu title="Change shape" label="Shape" icon={<Shapes />} width={200}>
+          {(close) => (
+            <div className="shape-grid">
+              {SHAPES.map((sh) => (
+                <button key={sh.kind} title={sh.label} className={`shape-btn ${a.shape === sh.kind ? 'on' : ''}`} onClick={() => { set({ shape: sh.kind }); close() }}
+                  dangerouslySetInnerHTML={{ __html: shapeSvg({ shape: sh.kind, width: 28, height: sh.kind === 'line' ? 10 : 22, fill: '#4472c4', stroke: '#2f528f', strokeWidth: 1.5, text: '', textColor: '#fff' }) }} />
+              ))}
+            </div>
+          )}
+        </Menu>
+        <ColorButton title="Shape fill" icon={<PaintBucket />} noneLabel="No fill" value={a.fill as string} onPick={(v) => set({ fill: v || 'none' })} />
+        <ColorButton title="Shape outline" icon={<Square />} noneLabel="No outline" value={a.stroke as string} onPick={(v) => set({ stroke: v || 'none' })} />
+        <NumField label="Outline width" icon={<Minus />} value={a.strokeWidth as number} unit="px" step={1} width={40} onCommit={(v) => set({ strokeWidth: v ?? 0 })} />
+      </G>
+      <G label="Text">
+        <ColorButton title="Text colour" icon={<Baseline />} value={a.textColor as string} onPick={(v) => set({ textColor: v || '#000000' })} />
+        <label className="rb-field wide"><span className="rb-field-label">Text</span><input defaultValue={(a.text as string) || ''} key={String(a.text)} onBlur={(e) => set({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') set({ text: (e.target as HTMLInputElement).value }) }} placeholder="Text inside the shape" /></label>
+      </G>
+      <G label="Size and position">
+        <NumField label="Width" value={a.width as number} unit="px" step={10} onCommit={(v) => set({ width: Math.max(10, v || 10) })} />
+        <NumField label="Height" value={a.height as number} unit="px" step={10} onCommit={(v) => set({ height: Math.max(6, v || 6) })} />
+        <Menu title="Wrap text" label="Wrap" icon={<WrapText />} width={200}>
           {(close) => [['none', 'In line with text'], ['left', 'Float left'], ['right', 'Float right']].map(([v, l]) => (
             <Item key={v} on={a.float === v} onClick={() => { set({ float: v }); close() }}>{l}</Item>
           ))}
         </Menu>
-      </Group>
+      </G>
     </>
   )
 }
@@ -1092,27 +1071,35 @@ function ShapeTab({ editor }: RibbonProps) {
 function TextBoxTab({ editor }: RibbonProps) {
   const a = useEditorState({ editor, selector: ({ editor: e }) => ({ ...e.getAttributes('textBox') }) }) as Record<string, unknown>
   const set = (attrs: Record<string, unknown>) => editor.chain().focus().updateAttributes('textBox', attrs).run()
+  const pos = (a.float as string) || 'none'
   return (
     <>
-      <Group label="Text box styles">
-        <Col>
-          <ColorButton title="Fill" icon={<span className="pail">▧</span>} noneLabel="No fill" value={a.fill as string} onPick={(v) => set({ fill: v || 'transparent' })} />
-          <ColorButton title="Border" icon={<span>▭</span>} noneLabel="No border" value={a.border as string} onPick={(v) => set({ border: v || 'transparent' })} />
-        </Col>
-        <Col>
-          <label className="rb-check"><input type="checkbox" checked={!!a.radius} onChange={() => set({ radius: a.radius ? 0 : 10 })} /> Rounded corners</label>
-        </Col>
-      </Group>
-      <Group label="Arrange">
-        {(['left', 'center', 'right', 'none'] as const).map((v) => (
-          <B key={v} big title={v === 'none' ? 'Full width, in line' : `Float ${v}`} label={v === 'none' ? 'In line' : v[0].toUpperCase() + v.slice(1)} on={a.float === v} onClick={() => set({ float: v })}>
-            <span className="big-ico">{v === 'left' ? '◧' : v === 'right' ? '◨' : v === 'center' ? '◫' : '▬'}</span>
-          </B>
-        ))}
-      </Group>
-      <Group label="Size">
+      <G label="Text box style">
+        <ColorButton title="Fill" icon={<PaintBucket />} noneLabel="No fill" value={a.fill as string} onPick={(v) => set({ fill: v || 'transparent' })} />
+        <ColorButton title="Border" icon={<Square />} noneLabel="No border" value={a.border as string} onPick={(v) => set({ border: v || 'transparent' })} />
+        <B title="Rounded corners" label="Rounded" on={!!a.radius} onClick={() => set({ radius: a.radius ? 0 : 10 })} icon={<SquareRoundCorner />} />
+      </G>
+      <G label="Position">
+        <Menu title="Position" label={pos === 'none' ? 'In line' : pos === 'center' ? 'Centred' : `Float ${pos}`} icon={<WrapText />} width={200}>
+          {(close) => (['none', 'left', 'center', 'right'] as const).map((v) => (
+            <Item key={v} on={pos === v} onClick={() => { set({ float: v }); close() }}>{v === 'none' ? 'Full width, in line' : v === 'center' ? 'Centred' : `Float ${v}`}</Item>
+          ))}
+        </Menu>
         <NumField label="Width" value={a.width as number} unit="px" step={20} onCommit={(v) => set({ width: Math.max(60, v || 60) })} />
-      </Group>
+      </G>
     </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Undo and redo, shown in the top bar next to the document name.
+
+export function UndoRedo({ editor }: { editor: Editor }) {
+  const s = useEditorState({ editor, selector: ({ editor: e }) => ({ undo: e.can().undo(), redo: e.can().redo() }) })
+  return (
+    <span className="undo-redo">
+      <button className="icon-btn" title={`Undo (${modKey}+Z)`} aria-label="Undo" disabled={!s.undo} onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().undo().run()}><Undo2 /></button>
+      <button className="icon-btn" title={`Redo (${modKey}+Shift+Z)`} aria-label="Redo" disabled={!s.redo} onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().redo().run()}><Redo2 /></button>
+    </span>
   )
 }

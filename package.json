@@ -1,7 +1,7 @@
 {
   "name": "folio-editor",
   "productName": "Folio",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Offline desktop word processor with a calmer UI than Word",
   "main": "electron/main.cjs",
   "private": true,
@@ -89,6 +89,7 @@
     "docx": "^9.16.2",
     "jszip": "^3.10.2",
     "katex": "^0.19.1",
+    "lucide-react": "^1.84.0",
     "mammoth": "^1.13.0",
     "mathml2omml": "^0.5.0",
     "react": "^19.3.1",

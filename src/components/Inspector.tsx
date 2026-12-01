@@ -6,7 +6,7 @@ const STYLES = [
   { id: 'h1', label: 'Heading 1', run: (e: Editor) => e.chain().focus().setHeading({ level: 1 }).run(), active: (e: Editor) => e.isActive('heading', { level: 1 }) },
   { id: 'h2', label: 'Heading 2', run: (e: Editor) => e.chain().focus().setHeading({ level: 2 }).run(), active: (e: Editor) => e.isActive('heading', { level: 2 }) },
   { id: 'h3', label: 'Heading 3', run: (e: Editor) => e.chain().focus().setHeading({ level: 3 }).run(), active: (e: Editor) => e.isActive('heading', { level: 3 }) },
-  { id: 'p', label: 'Body', run: (e: Editor) => e.chain().focus().setParagraph().run(), active: (e: Editor) => e.isActive('paragraph') && !e.isActive('blockquote') && !e.isActive('listItem') },
+  { id: 'p', label: 'Normal', run: (e: Editor) => e.chain().focus().setParagraph().run(), active: (e: Editor) => e.isActive('paragraph') && !e.isActive('blockquote') && !e.isActive('listItem') },
   { id: 'quote', label: 'Quote', run: (e: Editor) => e.chain().focus().toggleBlockquote().run(), active: (e: Editor) => e.isActive('blockquote') },
   { id: 'code', label: 'Code', run: (e: Editor) => e.chain().focus().toggleCodeBlock().run(), active: (e: Editor) => e.isActive('codeBlock') },
 ]

@@ -1,6 +1,8 @@
 // Word-style colour picker: theme colours with tints and shades, standard colours,
 // recent colours, a full custom picker with hex entry, and an eyedropper where available.
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { usePopover } from './usePopover'
 
 const THEME = ['#ffffff', '#000000', '#e7e6e6', '#44546a', '#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47']
 const STANDARD = ['#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#002060', '#7030a0']
@@ -72,24 +74,17 @@ function Swatch({ c, on, onPick }: { c: string; on: boolean; onPick: (c: string)
 export function ColorButton({ title, icon, value, onPick, noneLabel = 'Automatic', highlight }: {
   title: string; icon: React.ReactNode; value?: string | null; onPick: (c: string | null) => void; noneLabel?: string; highlight?: boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const { open, setOpen, ref, style } = usePopover(250)
   const [last, setLast] = useState<string | null>(value || null)
-  const ref = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
-  }, [open])
   const swatch = last || value || (highlight ? '#ffff00' : '#c00000')
   return (
-    <span className="split-color" ref={ref}>
-      <button className="rb-btn sm" title={title} aria-label={title} onClick={() => onPick(swatch)}>
+    <span className={`split-color ${open ? 'open' : ''}`} ref={ref}>
+      <button className="rb-btn" title={title} aria-label={title} onClick={() => onPick(swatch)}>
         <span className="color-icon">{icon}<span className="color-bar" style={{ background: swatch }} /></span>
       </button>
-      <button className="rb-btn sm caret-btn" title={`${title} options`} aria-label={`${title} options`} onClick={() => setOpen((v) => !v)}>▾</button>
+      <button className="rb-btn caret-btn" title={`${title} options`} aria-label={`${title} options`} aria-expanded={open} onClick={() => setOpen((v) => !v)}><ChevronDown /></button>
       {open && (
-        <div className="rb-pop">
+        <div className="rb-pop" style={style}>
           <ColorPanel value={value} highlight={highlight} noneLabel={noneLabel} onPick={(c) => { if (c) setLast(c); onPick(c); setOpen(false) }} />
         </div>
       )}

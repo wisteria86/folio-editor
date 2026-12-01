@@ -28,7 +28,8 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 
 ### New in 1.1
 
-- **Ribbon:** Home, Insert, Design, Layout, References, Review, View and Add-ons tabs. Table, Picture, Shape and Text box tabs appear when you select one of those. It collapses with the ▴ button.
+- **Ribbon:** one tidy row per tab (Home, Insert, Design, Layout, References, Review, View and Add-ons), with less-used options in dropdowns. Table, Picture, Shape and Text box tabs appear when you select one of those. Hide it with the arrow at the right, or double-click a tab. On narrow windows it wraps to a second row.
+- **Panes:** the outline and the side pane (format, comments and changes) open and close from the status bar, and Folio remembers your choice. The side pane starts closed, since the ribbon has every format command.
 - **Every text option:** a full Font dialog with these options:
   - underline styles and underline colour
   - double strikethrough, small caps and all caps

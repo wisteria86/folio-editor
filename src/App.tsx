@@ -21,7 +21,8 @@ import { BubbleToolbar } from './components/BubbleToolbar'
 import { Outline } from './components/Outline'
 import { Inspector } from './components/Inspector'
 import { FindBar } from './components/FindBar'
-import { Ribbon, type DialogReq } from './components/Ribbon'
+import { ChevronDown, Download, FolderOpen, Focus, Minus, Moon, PanelLeft, PanelRight, Plus, Save, Search, Sun, X } from 'lucide-react'
+import { UndoRedo, Ribbon, type DialogReq } from './components/Ribbon'
 import { FontDialog, ParagraphDialog, StyleDialog, ManageStylesDialog, PageSetupDialog, MediaDialog, BookmarkDialog, CrossRefDialog, AskDialog, ShowDialog, useFonts, applyStyle as applyStyleTo, styleFromSelection, saveStyle } from './components/FormatDialogs'
 import { AddonsDialog } from './components/AddonsDialog'
 import { ThemesDialog } from './components/ThemesDialog'
@@ -82,8 +83,12 @@ export default function App() {
   const [showMarks, setShowMarks] = useState(false)
   const [ask, setAsk] = useState<{ question: string; initial?: string; resolve: (v: string | null) => void } | null>(null)
   const fonts = useFonts()
-  const [showOutline, setShowOutline] = useState(true)
-  const [showInspector, setShowInspector] = useState(true)
+  // Pane visibility is remembered. The side pane starts closed: the ribbon has every format
+  // command, and comments or changes open it when needed.
+  const [showOutline, setShowOutline] = useState(() => localStorage.getItem('folio-outline') !== 'off')
+  const [showInspector, setShowInspector] = useState(() => localStorage.getItem('folio-side') === 'on')
+  useEffect(() => { localStorage.setItem('folio-outline', showOutline ? 'on' : 'off') }, [showOutline])
+  useEffect(() => { localStorage.setItem('folio-side', showInspector ? 'on' : 'off') }, [showInspector])
   const [palette, setPalette] = useState(false)
   const [find, setFind] = useState(false)
   const [slash, setSlash] = useState<SlashState | null>(null)
@@ -625,14 +630,15 @@ export default function App() {
             onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value + (m.name.match(/\.[^.]+$/)?.[0] || '') }))}
             size={Math.max(8, baseName(meta.name).length)}
           />
-          <span className={`save-state ${dirty ? 'dirty' : ''}`}>{dirty ? 'Unsaved changes' : meta.path ? 'Saved' : ''}</span>
+          <span className={`save-state ${dirty ? 'dirty' : ''}`}>{dirty ? 'Edited' : meta.path ? 'Saved' : ''}</span>
+          <UndoRedo editor={editor} />
         </div>
         <button className="palette-trigger" onClick={() => setPalette(true)}>
-          <span>Search commands</span><kbd>{modKey}+K</kbd>
+          <Search className="pt-ico" /><span>Search commands</span><kbd>{modKey}+K</kbd>
         </button>
         <div className="top-actions">
-          <button onClick={actions.open} title={`Open (${modKey}+O)`}>Open</button>
-          <button onClick={actions.save} title={`Save (${modKey}+S)`}>Save</button>
+          <button className="ghost" onClick={actions.open} title={`Open (${modKey}+O)`}><FolderOpen />Open</button>
+          <button className="ghost" onClick={actions.save} title={`Save (${modKey}+S)`}><Save />Save</button>
           <ExportMenu onExport={actions.exportAs} />
         </div>
       </header>
@@ -668,7 +674,7 @@ export default function App() {
       {find && <FindBar editor={editor} onClose={() => setFind(false)} />}
 
       <div className="workspace">
-        {showOutline && !focus && <Outline editor={editor} />}
+        {showOutline && !focus && <Outline editor={editor} onClose={() => setShowOutline(false)} />}
         <main className="canvas" ref={canvasRef} onMouseDown={(e) => { if (e.target === e.currentTarget) editor.commands.focus('end') }}>
           <div
             className={`page ${showMarks ? 'show-marks' : ''}`}
@@ -713,11 +719,12 @@ export default function App() {
             <div className="side-tabs" role="tablist">
               <button role="tab" aria-selected={sideTab === 'format'} className={sideTab === 'format' ? 'on' : ''} onClick={() => setSideTab('format')}>Format</button>
               <button role="tab" aria-selected={sideTab === 'comments'} className={sideTab === 'comments' ? 'on' : ''} onClick={() => setSideTab('comments')}>
-                Comments{Object.values(comments).filter((c) => !c.resolved).length ? ` (${Object.values(comments).filter((c) => !c.resolved).length})` : ''}
+                Comments{Object.values(comments).filter((c) => !c.resolved).length ? <span className="count">{Object.values(comments).filter((c) => !c.resolved).length}</span> : null}
               </button>
               <button role="tab" aria-selected={sideTab === 'changes'} className={sideTab === 'changes' ? 'on' : ''} onClick={() => setSideTab('changes')}>
-                Changes{changeCount ? ` (${changeCount})` : ''}
+                Changes{changeCount ? <span className="count">{changeCount}</span> : null}
               </button>
+              <button className="side-close" title="Close the side pane" aria-label="Close the side pane" onClick={() => setShowInspector(false)}><X /></button>
             </div>
             {sideTab === 'format'
               ? <Inspector editor={editor} page={page} onPage={(p) => { setPage(p); setDirty(true) }} pasteKeeps={pasteKeeps} onPasteKeeps={setPasteKeeps} />
@@ -733,12 +740,14 @@ export default function App() {
         <span>{stats.chars.toLocaleString()} characters</span>
         {tracking && <button className="tracking-on" onClick={actions.showChanges} title="Your edits are being tracked">● Tracking changes</button>}
         <span className="spacer" />
-        <button onClick={actions.toggleFocus}>{focus ? 'Exit focus mode' : 'Focus mode'}</button>
-        <button onClick={actions.toggleTheme}>{theme === 'dark' ? 'Light' : 'Dark'}</button>
+        <button className={`sb-icon ${showOutline ? 'on' : ''}`} onClick={() => setShowOutline((v) => !v)} title="Outline pane" aria-label="Outline pane"><PanelLeft /></button>
+        <button className={`sb-icon ${showInspector ? 'on' : ''}`} onClick={() => setShowInspector((v) => !v)} title="Side pane" aria-label="Side pane"><PanelRight /></button>
+        <button className={`sb-icon ${focus ? 'on' : ''}`} onClick={actions.toggleFocus} title={focus ? 'Exit focus mode' : 'Focus mode'} aria-label="Focus mode"><Focus /></button>
+        <button className="sb-icon" onClick={actions.toggleTheme} title={theme === 'dark' ? 'Light theme' : 'Dark theme'} aria-label="Toggle dark theme">{theme === 'dark' ? <Sun /> : <Moon />}</button>
         <span className="zoom">
-          <button onClick={() => setZoom(Math.max(0.5, +(zoom - 0.1).toFixed(1)))} aria-label="Zoom out">−</button>
+          <button className="sb-icon" onClick={() => setZoom(Math.max(0.5, +(zoom - 0.1).toFixed(1)))} aria-label="Zoom out" title="Zoom out"><Minus /></button>
           <button className="zoom-value" title="Fit page to window" onClick={() => setZoom('fit')}>{zoomSetting === 'fit' ? 'Fit' : `${Math.round(zoom * 100)}%`}</button>
-          <button onClick={() => setZoom(Math.min(2, +(zoom + 0.1).toFixed(1)))} aria-label="Zoom in">+</button>
+          <button className="sb-icon" onClick={() => setZoom(Math.min(2, +(zoom + 0.1).toFixed(1)))} aria-label="Zoom in" title="Zoom in"><Plus /></button>
         </span>
       </footer>
 
@@ -875,7 +884,7 @@ function ExportMenu({ onExport }: { onExport: (f: ExportFormat) => void }) {
   ]
   return (
     <div className="menu-wrap">
-      <button className="primary" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}>Export</button>
+      <button className="primary" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}><Download />Export<ChevronDown className="caret" /></button>
       {open && (
         <div className="menu" role="menu" onMouseDown={(e) => e.stopPropagation()}>
           {items.map(([f, label]) => (

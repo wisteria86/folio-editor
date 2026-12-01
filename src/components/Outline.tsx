@@ -1,8 +1,9 @@
 import { useEditorState, type Editor } from '@tiptap/react'
+import { X } from 'lucide-react'
 
 interface Heading { level: number; text: string; pos: number }
 
-export function Outline({ editor }: { editor: Editor }) {
+export function Outline({ editor, onClose }: { editor: Editor; onClose?: () => void }) {
   const { headings, active } = useEditorState({
     editor,
     selector: ({ editor: e }) => {
@@ -27,8 +28,11 @@ export function Outline({ editor }: { editor: Editor }) {
 
   return (
     <nav className="outline" aria-label="Document outline">
-      <div className="panel-title">Outline</div>
-      {headings.length === 0 && <p className="muted small">Headings you add appear here. Type <kbd>#</kbd> and a space to start one.</p>}
+      <div className="pane-head">
+        <span>Outline</span>
+        {onClose && <button className="pane-close" title="Close the outline" aria-label="Close the outline" onClick={onClose}><X /></button>}
+      </div>
+      {headings.length === 0 && <p className="pane-empty">Headings you add appear here. Type <kbd>#</kbd> and a space to start one.</p>}
       {headings.map((h, i) => (
         <button
           key={`${h.pos}-${i}`}
