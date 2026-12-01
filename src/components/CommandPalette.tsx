@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
-import { COMMANDS, matchCommands, type AppActions } from '../lib/commands'
+import { COMMANDS, matchCommands, type AppActions, type Command } from '../lib/commands'
 
-export function CommandPalette({ editor, app, onClose }: { editor: Editor; app: AppActions; onClose: () => void }) {
+export function CommandPalette({ editor, app, onClose, extra = [] }: { editor: Editor; app: AppActions; onClose: () => void; extra?: Command[] }) {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
-  const available = useMemo(() => COMMANDS.filter((c) => !c.when || c.when(editor)), [editor])
+  const available = useMemo(() => [...COMMANDS, ...extra].filter((c) => !c.when || c.when(editor)), [editor, extra])
   const results = useMemo(() => matchCommands(available, query), [available, query])
 
   useEffect(() => setIndex(0), [query])

@@ -220,7 +220,7 @@ export function Inspector({ editor, page, onPage, pasteKeeps, onPasteKeeps }: {
         </div>
         <label className="field">
           <span>Margins</span>
-          <select value={String(page.marginCm)} onChange={(e) => onPage({ ...page, marginCm: +e.target.value })}>
+          <select value={String(page.marginCm)} onChange={(e) => onPage({ ...page, marginCm: +e.target.value, margins: undefined })}>
             {[1.27, 1.9, 2, 2.5, 2.54, 3].concat([1.27, 1.9, 2, 2.5, 2.54, 3].includes(page.marginCm) ? [] : [page.marginCm])
               .map((m) => <option key={m} value={m}>{m} cm</option>)}
           </select>

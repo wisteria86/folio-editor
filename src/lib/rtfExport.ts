@@ -1,11 +1,14 @@
 // Editor JSON → Rich Text Format (.rtf). Opens in Word, WordPad, TextEdit, LibreOffice and Pages.
 import type { JSONContent } from '@tiptap/react'
-import { pageDims, type HeaderFooter, type PageSetup } from './page'
+import { marginsOf, pageDims, type HeaderFooter, type PageSetup } from './page'
 import { headingsOf, type Comments } from './formatting'
 import { loadImage } from './docxExport'
-import { BULLETS, firstFont, hex6, listNumber, sizePt, tableGrid } from './exportUtil'
+import { allStyles, type StyleDef, type StyleSheet } from './styles'
+import { styleFill, BULLETS, firstFont, hex6, listNumber, sizePt, tableGrid } from './exportUtil'
 
 /** Escape text for RTF: control characters and anything outside 7-bit ASCII. */
+const bulletChars = (k: string) => BULLETS[k] || [k, k, k]
+
 function rtfText(s: string) {
   let out = ''
   for (const ch of s) {
@@ -59,9 +62,12 @@ class RtfWriter {
   private nextAnn = 0
   private annIds = new Map<string, number>()
 
+  styles: StyleDef[] = []
+  modified = new Set<string>()
   constructor(public doc: JSONContent, public page: PageSetup, public comments: Comments) {
     const dims = pageDims(page)
-    this.contentTwips = Math.round(((dims.w / 10 - page.marginCm * 2) / 2.54) * 1440)
+    const mg = marginsOf(page)
+    this.contentTwips = Math.round(((dims.w / 10 - mg.left - mg.right) / 2.54) * 1440)
     const count = (n: JSONContent) => {
       for (const m of n.marks || []) {
         const id = m.attrs?.commentId
@@ -102,6 +108,8 @@ class RtfWriter {
       }
       if (n.type === 'image') { out += this.picture(n); continue }
       if (n.type === 'mathInline') { out += `{\\f${this.font('Cambria Math')}\\i ${rtfText(n.attrs?.latex || '')}}`; continue }
+      if (n.type === 'bookmark') { const b = `bm_${String(n.attrs?.name || '').replace(/[^\w]/g, '_')}`; out += `{\\*\\bkmkstart ${b}}{\\*\\bkmkend ${b}}`; continue }
+      if (n.type === 'crossRef') { out += `{\\field{\\*\\fldinst{HYPERLINK \\\\l "${String(n.attrs?.target || '').replace(/[^\w]/g, '_')}"}}{\\fldrslt{\\ul\\cf${this.color('1f5fbf')} ${rtfText(n.attrs?.label || '')}}}}`; continue }
       if (n.type !== 'text') continue
       const marks = n.marks || []
       const has = (t: string) => marks.find((m) => m.type === t)
@@ -109,8 +117,21 @@ class RtfWriter {
       let f = ''
       if (has('bold')) f += '\\b'
       if (has('italic')) f += '\\i'
-      if (has('underline') || has('link')) f += '\\ul'
-      if (has('strike')) f += '\\strike'
+      const ulv = has('underline')?.attrs?.variant as string | undefined
+      if (has('underline') || has('link')) f += ({ double: '\\uldb', thick: '\\ulth', dotted: '\\uld', dashed: '\\uldash', wavy: '\\ulwave' } as Record<string, string>)[ulv || ''] || '\\ul'
+      if (has('underline')?.attrs?.color && hex6(has('underline')!.attrs!.color)) f += `\\ulc${this.color(hex6(has('underline')!.attrs!.color)!)}`
+      if (has('strike')) f += has('strike')!.attrs?.double ? '\\striked1' : '\\strike'
+      if (ts.smallCaps) f += '\\scaps'
+      if (ts.allCaps) f += '\\caps'
+      if (ts.letterSpacing) f += `\\expndtw${Math.round(+ts.letterSpacing * 20)}`
+      if (ts.textScale) f += `\\charscalex${Math.round(+ts.textScale)}`
+      if (ts.baselineShift) f += +ts.baselineShift > 0 ? `\\up${Math.round(+ts.baselineShift * 2)}` : `\\dn${Math.round(-ts.baselineShift * 2)}`
+      if (ts.hidden) f += '\\v'
+      if (ts.effect === 'emboss') f += '\\embo'
+      if (ts.effect === 'engrave') f += '\\impr'
+      if (ts.effect === 'shadow' || ts.effect === 'glow') f += '\\shad'
+      if (ts.effect === 'outline') f += '\\outl'
+      if (ts.shading && hex6(ts.shading) && !has('highlight')) f += `\\chcbpat${this.color(hex6(ts.shading)!)}`
       if (has('superscript')) f += '\\super'
       if (has('subscript')) f += '\\sub'
       const color = hex6(ts.color) || (has('link') ? '1f5fbf' : undefined)
@@ -173,11 +194,49 @@ class RtfWriter {
     p += a.spaceBefore != null ? `\\sb${Math.round(a.spaceBefore * 20)}` : ''
     p += `\\sa${a.spaceAfter != null ? Math.round(a.spaceAfter * 20) : intbl ? 0 : 160}`
     p += `\\sl${a.lineHeight ? Math.round(parseFloat(a.lineHeight) * 240) : 276}\\slmult1`
+    if (a.rightIndent) p += `\\ri${Math.round(a.rightIndent * 567)}`
+    if (a.keepNext) p += '\\keepn'
+    if (a.keepLines) p += '\\keep'
+    if (a.pageBreakBefore) p += '\\pagebb'
+    if (a.shading && hex6(a.shading)) p += `\\cbpat${this.color(hex6(a.shading)!)}`
+    if (a.border) {
+      const kind = a.borderStyle === 'double' ? '\\brdrdb' : a.borderStyle === 'dashed' ? '\\brdrdash' : a.borderStyle === 'dotted' ? '\\brdrdot' : '\\brdrs'
+      const line = `${kind}\\brdrw${Math.round((a.borderWidth || 1) * 15)}\\brsp60${hex6(a.borderColor) ? `\\brdrcf${this.color(hex6(a.borderColor)!)}` : ''}`
+      const sides = a.border === 'box' ? ['t', 'b', 'l', 'r'] : a.border === 'topbottom' ? ['t', 'b'] : [{ top: 't', bottom: 'b', left: 'l', right: 'r' }[a.border as string]]
+      p += sides.map((x) => `\\brdr${x}${line}`).join('')
+    }
     return p
   }
 
   para(n: JSONContent, intbl: boolean, extra = '', prefix = '') {
-    return `${this.pardProps(n, intbl)}${extra}\\f0\\fs22 ${prefix}${this.runs(n.content)}\\par\n`
+    const a = n.attrs || {}
+    const implicit = n.type === 'paragraph' ? 'normal' : ''
+    const st = a.styleId ? this.styles.find((x) => x.id === a.styleId) : this.modified.has(implicit) ? this.styles.find((x) => x.id === implicit) : undefined
+    if (!st) return `${this.pardProps(n, intbl)}${extra}\\f0\\fs22 ${prefix}${this.runs(n.content)}\\par\n`
+    // A named style's formatting, written into the paragraph (direct formatting still wins)
+    let pp = ''
+    if (st.align && !a.textAlign) pp += ALIGN[st.align] || ''
+    if (st.spaceBefore != null && a.spaceBefore == null) pp += `\\sb${Math.round(st.spaceBefore * 20)}`
+    if (st.spaceAfter != null && a.spaceAfter == null) pp += `\\sa${Math.round(st.spaceAfter * 20)}`
+    if (st.lineHeight && !a.lineHeight) pp += `\\sl${Math.round(st.lineHeight * 240)}\\slmult1`
+    if (st.indent && !a.indent) pp += `\\li${Math.round(st.indent * 567)}`
+    if (st.firstLine && !a.firstLine) pp += `\\fi${Math.round(st.firstLine * 567)}`
+    if (st.shading && hex6(st.shading) && !a.shading) pp += `\\cbpat${this.color(hex6(st.shading)!)}`
+    if (st.border && !a.border) {
+      const sides = st.border === 'box' ? ['t', 'b', 'l', 'r'] : st.border === 'topbottom' ? ['t', 'b'] : [({ top: 't', bottom: 'b', left: 'l', right: 'r' } as Record<string, string>)[st.border]]
+      pp += sides.map((x) => `\\brdr${x}\\brdrs\\brdrw${x === 'l' && st.border === 'left' ? 45 : 15}\\brsp60${hex6(st.borderColor) ? `\\brdrcf${this.color(hex6(st.borderColor)!)}` : ''}`).join('')
+    }
+    let rc = ''
+    if (st.font) rc += `\\f${this.font(firstFont(st.font)!)}`
+    if (st.size) rc += `\\fs${Math.round(st.size * 2)}`
+    if (st.color && hex6(st.color)) rc += `\\cf${this.color(hex6(st.color)!)}`
+    if (st.bold) rc += '\\b'
+    if (st.italic) rc += '\\i'
+    if (st.underline) rc += '\\ul'
+    if (st.allCaps) rc += '\\caps'
+    if (st.smallCaps) rc += '\\scaps'
+    if (st.letterSpacing) rc += `\\expndtw${Math.round(st.letterSpacing * 20)}`
+    return `${this.pardProps(n, intbl)}${pp}${extra}\\f0\\fs22 {${rc} ${prefix}${this.runs(n.content)}}\\par\n`
   }
 
   listDef(n: JSONContent): ListDef {
@@ -186,7 +245,7 @@ class RtfWriter {
       this.lists.push(d)
       return d
     }
-    const style = n.attrs?.bulletStyle && BULLETS[n.attrs.bulletStyle] ? n.attrs.bulletStyle : 'disc'
+    const style = n.attrs?.bulletStyle ? (BULLETS[n.attrs.bulletStyle] ? n.attrs.bulletStyle : String(n.attrs.bulletStyle).replace(/^["']|["']$/g, '').trim() || 'disc') : 'disc'
     const found = this.lists.find((l) => !l.ordered && l.bullet === style)
     if (found) return found
     const d = { id: this.lists.length + 1, ordered: false, type: '', bullet: style, start: 1 }
@@ -209,7 +268,7 @@ class RtfWriter {
         } else if (first) {
           const d = ownDef!
           const type = d.ordered ? (level === 0 ? d.type : CYCLE[level % 3]) : ''
-          const label = d.ordered ? `${listNumber((level === 0 ? d.start : 1) + i, type)}.` : BULLETS[d.bullet][level % 3]
+          const label = d.ordered ? `${listNumber((level === 0 ? d.start : 1) + i, type)}.` : bulletChars(d.bullet)[level % 3]
           out += `${this.pardProps(c, intbl)}\\ls${d.id}\\ilvl${level}\\fi-360\\li${left}\\sa60{\\listtext\\pard\\plain\\f0 ${rtfText(label)}\\tab}\\f0\\fs22 ${this.runs(c.content)}\\par\n`
         } else {
           out += this.para({ ...c, attrs: { ...c.attrs, indent: left / 567 } }, intbl)
@@ -235,8 +294,10 @@ class RtfWriter {
     const line = `\\brdrs\\brdrw10\\brdrcf${this.color('bfbfbf')}`
     const nrows = slots.length
     let out = ''
+    let headerRows = 0
     slots.forEach((row, r) => {
       const header = row.every((s) => 'origin' in s && s.origin.cell.type === 'tableHeader')
+      if (header) headerRows = r + 1
       let def = `\\trowd\\trgaph108\\trleft0${header ? '\\trhdr' : ''}`
       let cells = ''
       row.forEach((slot, c) => {
@@ -248,7 +309,7 @@ class RtfWriter {
         def += b('l', mode !== 'horizontal' && side(c === 0, false)) + b('r', mode !== 'horizontal' && side(c === ncols - 1, false))
         if (g.rs > 1) def += r === g.r ? '\\clvmgf' : '\\clvmrg'
         if (g.cs > 1) def += c === g.c ? '\\clmgf' : '\\clmrg'
-        const bg = hex6(g.cell.attrs?.background) || (g.cell.type === 'tableHeader' ? 'f2f2f2' : undefined)
+        const bg = hex6(g.cell.attrs?.background) || styleFill(n, g.cell.type === 'tableHeader', r - headerRows)
         if (bg) def += `\\clcbpat${this.color(bg)}`
         const va = g.cell.attrs?.verticalAlign
         def += va === 'middle' ? '\\clvertalc' : va === 'bottom' ? '\\clvertalb' : '\\clvertalt'
@@ -286,6 +347,13 @@ class RtfWriter {
       case 'mathBlock': return `\\pard\\plain${intbl ? '\\intbl' : ''}\\qc\\sa160{\\f${this.font('Cambria Math')}\\i ${rtfText(n.attrs?.latex || '')}}\\par\n`
       case 'image': return `\\pard\\plain${intbl ? '\\intbl' : ''}${ALIGN[n.attrs?.align] || ''}\\sa160 ${this.picture(n)}\\par\n`
       case 'table': return this.table(n, intbl)
+      case 'textBox': return (n.content || []).map((c) => c.type === 'paragraph' ? this.para({ ...c, attrs: { ...c.attrs, border: 'box', borderColor: n.attrs?.border, shading: n.attrs?.fill && n.attrs.fill !== '#ffffff' ? n.attrs.fill : null } }, intbl) : this.block(c, intbl)).join('')
+      case 'media': {
+        const a = n.attrs || {}
+        const label = `${a.kind === 'audio' ? 'Audio' : 'Video'}: ${a.title || (String(a.src).startsWith('data:') ? 'embedded' : a.src)}`
+        return this.para({ type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: label, marks: /^https?:/.test(a.src) ? [{ type: 'link', attrs: { href: a.src } }] : [] }] }, intbl)
+      }
+      case 'columns': return `\\sect\\sbknone\\cols${n.attrs?.count || 2}\\colsx708${n.attrs?.rule ? '\\linebetcol' : '\\linebetcol0'}\n` + (n.content || []).map((c) => this.block(c, intbl)).join('') + '\\sect\\sbknone\\cols1\\linebetcol0\n'
       case 'tableOfContents':
         return `\\pard\\plain\\sa120\\b\\fs28 Contents\\par\n` + headingsOf(this.doc)
           .map((h) => `\\pard\\plain\\li${(h.level - 1) * 360}\\sa40\\f0\\fs22 ${rtfText(h.text)}\\par\n`).join('') + '\\pard\\plain\\par\n'
@@ -306,7 +374,7 @@ class RtfWriter {
           const hexLevel = l.toString(16).padStart(2, '0')
           lt += `{\\listlevel\\levelnfc${NFC[type]}\\levelnfcn${NFC[type]}\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat${l === 0 ? d.start : 1}\\levelspace0\\levelindent0{\\leveltext\\'02\\'${hexLevel}.;}{\\levelnumbers\\'01;}${indent}}`
         } else {
-          const ch = BULLETS[d.bullet][l % 3]
+          const ch = bulletChars(d.bullet)[l % 3]
           lt += `{\\listlevel\\levelnfc23\\levelnfcn23\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat1\\levelspace0\\levelindent0{\\leveltext\\'01${rtfText(ch)};}{\\levelnumbers;}${indent}}`
         }
       }
@@ -336,13 +404,17 @@ function hfRtf(w: RtfWriter, hf: HeaderFooter, title: string) {
   return `\\pard\\plain${ALIGN[hf.align]}\\fs18\\cf${w.color('666666')} ${out}\\par`
 }
 
-export async function exportRtf(doc: JSONContent, page: PageSetup, title: string, comments: Comments = {}): Promise<string> {
+export async function exportRtf(doc: JSONContent, page: PageSetup, title: string, comments: Comments = {}, docStyles: StyleSheet = {}): Promise<string> {
   const w = new RtfWriter(doc, page, comments)
+  w.styles = allStyles(docStyles)
+  w.modified = new Set(Object.keys(docStyles))
   await w.preload(doc)
   const body = (doc.content || []).map((n) => w.block(n)).join('')
   const dims = pageDims(page)
   const tw = (mm: number) => Math.round((mm / 25.4) * 1440)
-  const margin = Math.round(page.marginCm * 567)
+  const mg = marginsOf(page)
+  const t = (cm: number) => Math.round(cm * 567)
+  const margin = t(mg.top)
   let section = `\\sectd${page.landscape ? '\\lndscpsxn' : ''}\\pgwsxn${tw(dims.w)}\\pghsxn${tw(dims.h)}\\headery${Math.round(margin / 2)}\\footery${Math.round(margin / 2)}`
   if (page.differentFirst && (page.header.text || page.footer.text)) section += '\\titlepg{\\headerf\\pard\\plain\\par}{\\footerf\\pard\\plain\\par}'
   if (page.header.text) section += `{\\header ${hfRtf(w, page.header, title)}}`
@@ -356,7 +428,7 @@ export async function exportRtf(doc: JSONContent, page: PageSetup, title: string
 {\\colortbl${colors}}
 {\\stylesheet{\\s0\\sa160\\sl276\\slmult1\\f0\\fs22 Normal;}${headings}}
 ${lists}{\\info{\\title ${rtfText(title)}}{\\doccomm Created with Folio}}
-\\paperw${tw(dims.w)}\\paperh${tw(dims.h)}\\margl${margin}\\margr${margin}\\margt${margin}\\margb${margin}${page.landscape ? '\\landscape' : ''}\\viewkind1
+\\paperw${tw(dims.w)}\\paperh${tw(dims.h)}\\margl${t(mg.left)}\\margr${t(mg.right)}\\margt${t(mg.top)}\\margb${t(mg.bottom)}${page.landscape ? '\\landscape' : ''}\\viewkind1
 ${section}
 ${body}}`
 }

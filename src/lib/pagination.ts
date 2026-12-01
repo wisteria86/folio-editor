@@ -10,7 +10,9 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 export interface PageGeom {
   /** page height, margin and the gap between pages, in CSS px at 100% */
   h: number
-  m: number
+  /** top and bottom margins */
+  mt: number
+  mb: number
   gap: number
   zoom: number
 }
@@ -30,14 +32,56 @@ const key = new PluginKey<PState>('pagination')
 
 const CONTAINERS = new Set(['bulletList', 'orderedList', 'taskList', 'blockquote'])
 
-/** The pieces we can move to a new page: top-level blocks, and items of lists and quotes. */
+interface Unit {
+  pos: number
+  node: PMNode
+  /** the node whose decoration pushes this unit (the table, for a table's first row) */
+  pushPos: number
+  pushNode: PMNode
+  kind: 'block' | 'row'
+  /** position of a textblock whose lines can be split across pages */
+  splitPos: number | null
+}
+
+const splittable = (n: PMNode) => n.isTextblock && n.type.name !== 'heading' && n.type.name !== 'codeBlock'
+
+/** The pieces we can move to a new page: top-level blocks, items of lists and quotes, table rows. */
 function units(doc: PMNode) {
-  const out: { pos: number; node: PMNode }[] = []
+  const out: Unit[] = []
+  const add = (node: PMNode, pos: number) => {
+    let splitPos: number | null = null
+    if (splittable(node)) splitPos = pos
+    else if ((node.type.name === 'listItem' || node.type.name === 'taskItem') && node.childCount === 1 && splittable(node.firstChild!)) splitPos = pos + 1
+    out.push({ pos, node, pushPos: pos, pushNode: node, kind: 'block', splitPos })
+  }
   doc.forEach((node, offset) => {
-    if (CONTAINERS.has(node.type.name) && node.childCount > 1) node.forEach((child, o) => out.push({ pos: offset + 1 + o, node: child }))
-    else out.push({ pos: offset, node })
+    if (CONTAINERS.has(node.type.name) && node.childCount > 1) node.forEach((child, o) => add(child, offset + 1 + o))
+    else if (node.type.name === 'table') {
+      node.forEach((row, o) => {
+        const first = o === 0
+        out.push({ pos: offset + 1 + o, node: row, pushPos: first ? offset : offset + 1 + o, pushNode: first ? node : row, kind: first ? 'block' : 'row', splitPos: null })
+      })
+    } else add(node, offset)
   })
   return out
+}
+
+/** The top of each line of a textblock, in client px, from its text. */
+function lineRects(el: HTMLElement) {
+  const tops: { top: number; bottom: number }[] = []
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    if (!t.textContent) continue
+    range.selectNodeContents(t)
+    for (const r of Array.from(range.getClientRects())) {
+      if (r.height <= 0) continue
+      const same = tops.find((l) => Math.abs(l.top - r.top) < r.height / 2 || (r.top >= l.top - 1 && r.bottom <= l.bottom + 1))
+      if (same) { same.top = Math.min(same.top, r.top); same.bottom = Math.max(same.bottom, r.bottom) }
+      else tops.push({ top: r.top, bottom: r.bottom })
+    }
+  }
+  return tops.sort((a, b) => a.top - b.top)
 }
 
 function layout(view: EditorView) {
@@ -48,11 +92,17 @@ function layout(view: EditorView) {
     view.dispatch(view.state.tr.setMeta(key, { decos, spec }).setMeta('addToHistory', false))
   }
   if (!geom) { dispatch([], 'off'); return }
-  const { h, m, gap } = geom
+  const { h, mt, mb, gap } = geom
   const pitch = h + gap
-  // offsetTop is in unzoomed px in current Chromium; correct if it ever reports zoomed px.
-  const rect = view.dom.getBoundingClientRect().height
-  const f = geom.zoom !== 1 && view.dom.offsetHeight && Math.abs(rect / view.dom.offsetHeight - 1) < 0.01 ? 1 / geom.zoom : 1
+  const body = h - mt - mb
+  const root = view.dom.getBoundingClientRect()
+  // Client px per layout px (CSS zoom on the page).
+  const s = view.dom.offsetHeight ? root.height / view.dom.offsetHeight : 1
+  // Measure from the top of the page's text area: the editor box itself can start lower when its
+  // first block's top margin collapses through it.
+  const pageEl = view.dom.closest('.page') as HTMLElement | null
+  const base = pageEl ? pageEl.getBoundingClientRect().top + parseFloat(getComputedStyle(pageEl).paddingTop) * s : root.top
+  const Y = (clientY: number) => (clientY - base) / s
 
   const decos: Decoration[] = []
   const spec: string[] = []
@@ -60,36 +110,100 @@ function layout(view: EditorView) {
   let added = 0 // pushes in the new layout above this unit
   let prevBottom: number | null = null
   let afterBreak = false
-  let lastBottom = m
-  for (const { pos, node } of units(view.state.doc)) {
-    const el = view.nodeDOM(pos)
+  let lastBottom = mt
+  for (const u of units(view.state.doc)) {
+    const el = view.nodeDOM(u.pos)
     if (!(el instanceof HTMLElement)) continue
-    applied += parseFloat(el.dataset.pgExtra || '0')
-    const top = el.offsetTop * f - applied // where it would sit with no pushes
-    const height = el.offsetHeight * f
-    const y = m + top + added // page coordinates in the new layout
+    const pushEl = u.pushPos === u.pos ? el : view.nodeDOM(u.pushPos)
+    // A row's push is padding inside it (it grows); a block's push is a margin above it (it moves).
+    const own = u.kind === 'row' ? parseFloat(el.dataset.pgExtra || '0') : 0
+    if (u.kind === 'block' && pushEl instanceof HTMLElement) applied += parseFloat(pushEl.dataset.pgExtra || '0')
+    const r = el.getBoundingClientRect()
+    // Line pushes already inside this unit
+    const inner = Array.from(el.querySelectorAll<HTMLElement>('.pg-line-push')).map((w) => ({ top: Y(w.getBoundingClientRect().top), h: parseFloat(w.dataset.pgExtra || '0') }))
+    const innerSum = inner.reduce((a, b) => a + b.h, 0)
+    // For a table's first row, measure from the table's own box (its margin belongs to it).
+    const tr0 = u.kind === 'block' && pushEl instanceof HTMLElement && pushEl !== el ? pushEl.getBoundingClientRect().top : r.top
+    const top = Y(tr0) - applied // where it would sit with no pushes
+    const height = (r.bottom - tr0) / s - innerSum - own
+    const y = mt + top + added // page coordinates in the new layout
     const p = Math.floor(y / pitch)
-    const contentTop = p * pitch + m
-    const contentBottom = p * pitch + h - m
+    const contentTop = p * pitch + mt
+    const contentBottom = p * pitch + h - mb
     let push = 0
-    if (prevBottom != null) {
-      if (afterBreak && y > contentTop + 1) push = (p + 1) * pitch + m - y
+    let split = false
+    if (prevBottom != null || u.kind === 'row') {
+      if (afterBreak && y > contentTop + 1) push = (p + 1) * pitch + mt - y
       else if (y < contentTop) push = contentTop - y // landed in the top margin
-      else if (y + height > contentBottom + 0.5 && y > contentTop + 1 && height <= h - 2 * m) push = (p + 1) * pitch + m - y
+      else if (y + height > contentBottom + 0.5 && y > contentTop + 1) {
+        if (u.splitPos != null) split = true
+        else if (height <= body) push = (p + 1) * pitch + mt - y
+      }
+    } else if (u.splitPos != null && y + height > contentBottom + 0.5) split = true
+
+    if (split && u.splitPos != null) {
+      // Break between lines, as print does: at least two lines on each side (orphans and widows).
+      const tb = view.nodeDOM(u.splitPos) as HTMLElement
+      const lines = lineRects(tb).map((l) => {
+        const cur = Y(l.top)
+        const above = inner.filter((w) => w.top < cur).reduce((a, b) => a + b.h, 0)
+        return { top: cur - above - applied - top + y, bottom: Y(l.bottom) - above - applied - top + y, clientMid: (l.top + l.bottom) / 2, clientTop: l.top }
+      })
+      let shift = 0
+      const breaks: { line: number; push: number }[] = []
+      let page = p
+      for (let i = 0; i < lines.length; i++) {
+        const lt = lines[i].top + shift
+        const lb = lines[i].bottom + shift
+        const bottom = page * pitch + h - mb
+        if (lb <= bottom + 0.5) continue
+        let at = i
+        if (lines.length - at < 2 && at > 0) at = Math.max(0, lines.length - 2) // widow: take a line along
+        if (at < 2 && breaks.length === 0) at = 0 // orphan: move the whole paragraph
+        const nextTop = (page + 1) * pitch + mt
+        const pp = nextTop - (lines[at].top + shift)
+        if (pp <= 0.5) { page++; continue }
+        breaks.push({ line: at, push: pp })
+        shift += pp
+        page++
+        i = at
+      }
+      for (const b of breaks) {
+        if (b.line === 0) { push += b.push; continue }
+        const L = lines[b.line]
+        const hit = view.posAtCoords({ left: tb.getBoundingClientRect().left + 1, top: L.clientMid })
+        if (!hit) continue
+        let pos = hit.pos
+        // the first position on that line
+        try { while (pos > u.splitPos + 1 && Math.abs(view.coordsAtPos(pos - 1, 1).top - L.clientTop) < 2) pos-- } catch { /* edge of node */ }
+        const ph = b.push.toFixed(1)
+        decos.push(Decoration.widget(pos, () => {
+          const w = document.createElement('span')
+          w.className = 'pg-line-push'
+          w.style.height = `${ph}px`
+          w.dataset.pgExtra = ph
+          w.setAttribute('aria-hidden', 'true')
+          return w
+        }, { side: -1, key: `pgl${pos}:${ph}`, ignoreSelection: true }))
+        spec.push(`l${pos}:${b.push.toFixed(0)}`)
+        added += b.push
+      }
     }
     if (push > 0.5) {
-      const gapAbove = top - (prevBottom as number)
+      const gapAbove = prevBottom == null ? 0 : top - prevBottom
       added += push
-      decos.push(Decoration.node(pos, pos + node.nodeSize, {
-        class: 'pg-push',
-        style: `--pg-gap: ${(gapAbove + push).toFixed(1)}px`,
-        'data-pg-extra': push.toFixed(1),
-      }))
-      spec.push(`${pos}:${push.toFixed(0)}`)
+      if (u.kind === 'row') {
+        const w1 = Math.max(0, p * pitch + h - y)
+        decos.push(Decoration.node(u.pushPos, u.pushPos + u.pushNode.nodeSize, { class: 'pg-push-row', style: `--pg-gap: ${push.toFixed(1)}px; --pg-w1: ${w1.toFixed(1)}px; --pg-w2: ${(w1 + gap).toFixed(1)}px`, 'data-pg-extra': push.toFixed(1) }))
+      } else {
+        decos.push(Decoration.node(u.pushPos, u.pushPos + u.pushNode.nodeSize, { class: 'pg-push', style: `--pg-gap: ${(gapAbove + push).toFixed(1)}px`, 'data-pg-extra': push.toFixed(1) }))
+      }
+      spec.push(`${u.pushPos}:${push.toFixed(0)}`)
     }
-    afterBreak = node.type.name === 'pageBreak'
+    applied += innerSum + own
+    afterBreak = u.node.type.name === 'pageBreak'
     prevBottom = top + height
-    lastBottom = y + push + height
+    lastBottom = Math.max(lastBottom, mt + top + added + height)
   }
   const pages = Math.max(1, Math.floor((lastBottom - 1) / pitch) + 1)
   pageLayout.listeners.forEach((fn) => fn(pages))

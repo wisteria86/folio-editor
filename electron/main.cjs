@@ -125,6 +125,17 @@ function createWindow() {
     },
   })
 
+  // Allow only what Folio uses: installed fonts (font list), the clipboard (Paste button), full screen video.
+  const allowed = new Set(['local-fonts', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen'])
+  win.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed.has(permission)))
+  win.webContents.session.setPermissionCheckHandler((_wc, permission) => allowed.has(permission))
+
+  // Embedded YouTube players refuse to play without a Referer, which file:// pages don't send.
+  win.webContents.session.webRequest.onBeforeSendHeaders({ urls: ['*://*.youtube-nocookie.com/*', '*://*.youtube.com/*', '*://*.vimeo.com/*'] }, (details, cb) => {
+    if (!details.requestHeaders.Referer) details.requestHeaders.Referer = 'https://www.youtube-nocookie.com/'
+    cb({ requestHeaders: details.requestHeaders })
+  })
+
   // Links in documents open in the system browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:|^mailto:/.test(url)) shell.openExternal(url)

@@ -5,10 +5,24 @@ export interface HeaderFooter {
   align: HFAlign
 }
 
+export type PaperSize = 'A4' | 'Letter' | 'Legal' | 'A3' | 'A5' | 'B5' | 'Executive' | 'Tabloid' | 'Custom'
+
+export interface Margins { top: number; right: number; bottom: number; left: number } // cm
+
+export interface Watermark { text: string; color: string; opacity: number; diagonal: boolean }
+export interface PageBorder { style: 'solid' | 'double' | 'dashed' | 'dotted'; color: string; width: number } // width in pt
+
 export interface PageSetup {
-  size: 'A4' | 'Letter' | 'Legal'
+  size: PaperSize
+  /** for size "Custom", in mm */
+  customSize?: { w: number; h: number }
   landscape: boolean
+  /** all four margins when `margins` isn't set */
   marginCm: number
+  margins?: Margins
+  pageColor?: string | null
+  watermark?: Watermark | null
+  pageBorder?: PageBorder | null
   header: HeaderFooter
   footer: HeaderFooter
   /** Hide header and footer on the first page (cover pages). */
@@ -25,15 +39,41 @@ export const DEFAULT_PAGE: PageSetup = {
 }
 
 // Physical sizes in millimetres
-export const PAGE_MM: Record<PageSetup['size'], { w: number; h: number }> = {
+export const PAGE_MM: Record<Exclude<PaperSize, 'Custom'>, { w: number; h: number }> = {
   A4: { w: 210, h: 297 },
   Letter: { w: 215.9, h: 279.4 },
   Legal: { w: 215.9, h: 355.6 },
+  A3: { w: 297, h: 420 },
+  A5: { w: 148, h: 210 },
+  B5: { w: 176, h: 250 },
+  Executive: { w: 184.2, h: 266.7 },
+  Tabloid: { w: 279.4, h: 431.8 },
 }
 
 export function pageDims(p: PageSetup) {
-  const s = PAGE_MM[p.size]
+  const s = p.size === 'Custom' ? (p.customSize || PAGE_MM.A4) : PAGE_MM[p.size] || PAGE_MM.A4
   return p.landscape ? { w: s.h, h: s.w } : s
+}
+
+/** The four margins in cm. */
+export function marginsOf(p: PageSetup): Margins {
+  return p.margins || { top: p.marginCm, right: p.marginCm, bottom: p.marginCm, left: p.marginCm }
+}
+
+export const MARGIN_PRESETS: { name: string; m: Margins }[] = [
+  { name: 'Normal', m: { top: 2.54, right: 2.54, bottom: 2.54, left: 2.54 } },
+  { name: 'Narrow', m: { top: 1.27, right: 1.27, bottom: 1.27, left: 1.27 } },
+  { name: 'Moderate', m: { top: 2.54, right: 1.91, bottom: 2.54, left: 1.91 } },
+  { name: 'Wide', m: { top: 2.54, right: 5.08, bottom: 2.54, left: 5.08 } },
+  { name: 'Office 2003', m: { top: 2.54, right: 3.18, bottom: 2.54, left: 3.18 } },
+]
+
+/** Guess the paper name from a size in mm (portrait or landscape). */
+export function paperFromMm(w: number, h: number): { size: PaperSize; landscape: boolean; customSize?: { w: number; h: number } } {
+  const landscape = w > h
+  const [a, b] = landscape ? [h, w] : [w, h]
+  for (const [name, d] of Object.entries(PAGE_MM)) if (Math.abs(d.w - a) < 2 && Math.abs(d.h - b) < 2) return { size: name as PaperSize, landscape }
+  return { size: 'Custom', landscape: false, customSize: { w: Math.round(w * 10) / 10, h: Math.round(h * 10) / 10 } }
 }
 
 export const MM_TO_PX = 96 / 25.4

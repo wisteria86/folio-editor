@@ -5,7 +5,7 @@ import { Node as PMNode } from '@tiptap/pm/model'
 import { buildExtensions } from './lib/extensions'
 import { COMMANDS, type AppActions, type ExportFormat } from './lib/commands'
 import { platform, desktop, base64ToBytes, modKey, type OpenedFile } from './lib/platform'
-import { DEFAULT_PAGE, MM_TO_PX, fillTokens, normalizePage, pageDims, tokensToCssContent, type PageSetup } from './lib/page'
+import { DEFAULT_PAGE, MM_TO_PX, fillTokens, marginsOf, normalizePage, pageDims, tokensToCssContent, type PageSetup } from './lib/page'
 import { importDocx } from './lib/docxImport'
 import { exportDocx } from './lib/docxExport'
 import { exportOdt } from './lib/odtExport'
@@ -21,7 +21,16 @@ import { BubbleToolbar } from './components/BubbleToolbar'
 import { Outline } from './components/Outline'
 import { Inspector } from './components/Inspector'
 import { FindBar } from './components/FindBar'
-import { Toolbar } from './components/Toolbar'
+import { Ribbon, type DialogReq } from './components/Ribbon'
+import { FontDialog, ParagraphDialog, StyleDialog, ManageStylesDialog, PageSetupDialog, MediaDialog, BookmarkDialog, CrossRefDialog, AskDialog, ShowDialog, useFonts, applyStyle as applyStyleTo, styleFromSelection, saveStyle } from './components/FormatDialogs'
+import { AddonsDialog } from './components/AddonsDialog'
+import { ThemesDialog } from './components/ThemesDialog'
+import { allStyles, loadMyStyles, newStyleId, stylesheetCss, type StyleDef, type StyleSheet } from './lib/styles'
+import { tableStylesCss } from './lib/blocks'
+import { LIST_CSS } from './lib/lists'
+import { loadAddons, saveAddons, runAddon as runAddonImpl, makeApi, matchesShortcut, type Addon } from './lib/addons'
+import { activeAppThemeId, applyAppTheme, loadAppThemes, themeStyles, type DocTheme } from './lib/themes'
+import type { Command } from './lib/commands'
 import { TableDialog, SymbolDialog, EquationDialog } from './components/Dialogs'
 import 'katex/dist/katex.min.css'
 import { Footnotes } from './components/Footnotes'
@@ -41,6 +50,18 @@ interface Toast { id: number; text: string; kind?: 'error' | 'ok' }
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '')
 const SAVEABLE = new Set(['folio', 'docx', 'odt', 'rtf'])
+// How the newer blocks look in exported web pages
+const EXPORT_CSS = `
+.textbox { padding: 8px 12px; margin: 4px 0 8px; box-sizing: border-box; max-width: 100%; }
+.textbox.float-left { float: left; margin-right: 16px; } .textbox.float-right { float: right; margin-left: 16px; } .textbox.float-center { margin-left: auto; margin-right: auto; }
+.shape { display: inline-block; vertical-align: middle; } .shape.float-left { float: left; margin-right: 12px; } .shape.float-right { float: right; margin-left: 12px; }
+figure.media { margin: .8em 0; text-align: center; } figure.media iframe, figure.media video { max-width: 100%; } figure.media iframe { aspect-ratio: 16 / 9; height: auto; }
+figure.media .media-print { display: none; } @media print { figure.media iframe, figure.media video, figure.media audio { display: none; } figure.media .media-print { display: block; } }
+.columns { column-gap: 1.25cm; } .columns[data-rule] { column-rule: 1px solid #ccc; }
+[data-dropcap]::first-letter { float: left; font-size: 3.3em; line-height: .85; padding: .06em .08em 0 0; font-weight: 600; }
+a.xref { color: #1f5fbf; } table[data-table-align="center"] { margin-left: auto; margin-right: auto; } table[data-table-align="right"] { margin-left: auto; }
+body { tab-size: 1.27cm; }
+`
 
 export default function App() {
   const [meta, setMeta] = useState<DocMeta>({ name: 'Untitled', path: null, format: null })
@@ -50,7 +71,17 @@ export default function App() {
   const [canvasW, setCanvasW] = useState(0)
   const canvasRef = useRef<HTMLElement>(null)
   const [focus, setFocus] = useState(false)
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => (localStorage.getItem('folio-theme') as 'dark') || 'light')
+  const [appThemeId, setAppThemeId] = useState(activeAppThemeId)
+  const appTheme = loadAppThemes().find((t) => t.id === appThemeId) || loadAppThemes()[0]
+  const theme = appTheme.base
+  const [docStyles, setDocStylesRaw] = useState<StyleSheet>({})
+  const setDocStyles = useCallback((s: StyleSheet) => { setDocStylesRaw(s); setDirty(true) }, [])
+  const [dialog, setDialog] = useState<DialogReq | null>(null)
+  const [addons, setAddonsRaw] = useState<Addon[]>(loadAddons)
+  const setAddons = useCallback((a: Addon[]) => { setAddonsRaw(a); saveAddons(a) }, [])
+  const [showMarks, setShowMarks] = useState(false)
+  const [ask, setAsk] = useState<{ question: string; initial?: string; resolve: (v: string | null) => void } | null>(null)
+  const fonts = useFonts()
   const [showOutline, setShowOutline] = useState(true)
   const [showInspector, setShowInspector] = useState(true)
   const [palette, setPalette] = useState(false)
@@ -158,7 +189,9 @@ export default function App() {
 
   // ---- Page count (approximate: content height over usable page height) ----
   const dims = pageDims(page)
-  const pagePx = { w: dims.w * MM_TO_PX, h: dims.h * MM_TO_PX, m: page.marginCm * 10 * MM_TO_PX }
+  const mg = marginsOf(page)
+  const cmPx = 10 * MM_TO_PX
+  const pagePx = { w: dims.w * MM_TO_PX, h: dims.h * MM_TO_PX, m: mg.top * cmPx, mt: mg.top * cmPx, mr: mg.right * cmPx, mb: mg.bottom * cmPx, ml: mg.left * cmPx }
   // "Fit" shrinks the page to the window when the side panels leave too little room.
   const zoom = zoomSetting === 'fit' ? (canvasW ? Math.min(1, Math.floor(((canvasW - 32) / pagePx.w) * 100) / 100) : 1) : zoomSetting
   useEffect(() => {
@@ -171,8 +204,8 @@ export default function App() {
   // Page-by-page layout: the pagination plugin pushes content onto the next sheet.
   const pitch = pagePx.h + PAGE_GAP
   useEffect(() => {
-    pageLayout.set({ h: pagePx.h, m: pagePx.m, gap: PAGE_GAP, zoom })
-  }, [pagePx.h, pagePx.m, zoom, editor])
+    pageLayout.set({ h: pagePx.h, mt: pagePx.mt, mb: pagePx.mb, gap: PAGE_GAP, zoom })
+  }, [pagePx.h, pagePx.mt, pagePx.mb, zoom, editor])
   useEffect(() => {
     const fn = (n: number) => setPageCount(n)
     pageLayout.listeners.add(fn)
@@ -187,9 +220,10 @@ export default function App() {
     const box = (hf: PageSetup['header'], where: 'top' | 'bottom') => hf.text
       ? `@${where}-${hf.align === 'center' ? 'center' : hf.align === 'right' ? 'right' : 'left'} { content: ${tokensToCssContent(hf.text, baseName(meta.name))}; font: 9pt Calibri, Carlito, sans-serif; color: #666; }`
       : ''
-    style.textContent = `@page { size: ${dims.w}mm ${dims.h}mm; margin: ${page.marginCm}cm; ${box(page.header, 'top')} ${box(page.footer, 'bottom')} }` +
+    style.textContent = `@page { size: ${dims.w}mm ${dims.h}mm; margin: ${mg.top}cm ${mg.right}cm ${mg.bottom}cm ${mg.left}cm; ${box(page.header, 'top')} ${box(page.footer, 'bottom')} }` +
+      (page.pageColor ? ` @media print { html, body, .page { background: ${page.pageColor} !important; } }` : '') +
       (page.differentFirst ? ' @page :first { @top-left { content: none } @top-center { content: none } @top-right { content: none } @bottom-left { content: none } @bottom-center { content: none } @bottom-right { content: none } }' : '')
-  }, [dims.w, dims.h, page.marginCm, page.header, page.footer, page.differentFirst, meta.name])
+  }, [dims.w, dims.h, mg.top, mg.right, mg.bottom, mg.left, page.pageColor, page.header, page.footer, page.differentFirst, meta.name])
 
   useEffect(() => { localStorage.setItem('folio-toolbar', showToolbar ? 'on' : 'off') }, [showToolbar])
 
@@ -214,10 +248,14 @@ export default function App() {
     return () => { dom.removeEventListener('mouseup', apply); window.removeEventListener('keydown', onKey); dom.classList.remove('painting') }
   }, [painter, editor])
 
+  useEffect(() => { applyAppTheme(appTheme) }, [appTheme])
+
+  // Document styles, table styles and list numbering, live in the editor.
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('folio-theme', theme)
-  }, [theme])
+    let style = document.getElementById('doc-styles') as HTMLStyleElement | null
+    if (!style) { style = document.createElement('style'); style.id = 'doc-styles'; document.head.appendChild(style) }
+    style.textContent = stylesheetCss(docStyles) + tableStylesCss() + LIST_CSS
+  }, [docStyles])
 
   useEffect(() => { editor?.commands.setPasteKeepsFormatting(pasteKeeps) }, [editor, pasteKeeps])
 
@@ -228,13 +266,14 @@ export default function App() {
   }, [meta.name, dirty])
 
   // ---- Loading documents ----
-  const loadContent = useCallback((content: string | object, next: DocMeta, nextPage?: Partial<PageSetup>, nextComments: Comments = {}) => {
+  const loadContent = useCallback((content: string | object, next: DocMeta, nextPage?: Partial<PageSetup>, nextComments: Comments = {}, nextStyles: StyleSheet = {}) => {
     if (!editor) return
     loading.current = true
     editor.commands.setTrackChanges(false)
     editor.commands.setContent(content as string, { emitUpdate: false })
     loading.current = false
     setCommentsRaw(nextComments)
+    setDocStylesRaw(nextStyles)
     setActiveComment(null)
     setSideTab(Object.keys(nextComments).length ? 'comments' : 'format')
     editor.commands.focus('start')
@@ -250,7 +289,7 @@ export default function App() {
       setWarnings(null)
       if (f.ext === 'docx') {
         const res = await importDocx(base64ToBytes(f.base64!))
-        loadContent(res.html, { name: f.name, path: f.path || null, format: 'docx' }, res.page, res.comments)
+        loadContent(res.html, { name: f.name, path: f.path || null, format: 'docx' }, res.page, res.comments, res.styles)
         if (res.warnings.length) setWarnings(res.warnings)
         else toast(`Opened ${f.name}`, 'ok')
       } else if (f.ext === 'odt') {
@@ -264,8 +303,8 @@ export default function App() {
         if (res.warnings.length) setWarnings(res.warnings)
         else toast(`Opened ${f.name}`, 'ok')
       } else if (f.ext === 'folio') {
-        const { content, page: p, comments: c } = fromFolio(f.text!)
-        loadContent(content, { name: f.name, path: f.path || null, format: 'folio' }, p, c)
+        const { content, page: p, comments: c, styles: st } = fromFolio(f.text!)
+        loadContent(content, { name: f.name, path: f.path || null, format: 'folio' }, p, c, st)
       } else if (f.ext === 'md' || f.ext === 'markdown') {
         loadContent(markdownToHtml(f.text!), { name: baseName(f.name), path: null, format: null })
       } else if (f.ext === 'html' || f.ext === 'htm') {
@@ -310,12 +349,12 @@ export default function App() {
       const finalText = () => (tracked
         ? getText(finalDoc(), { blockSeparator: '\n\n', textSerializers: getTextSerializersFromSchema(editor.schema) })
         : editor.getText({ blockSeparator: '\n\n' }))
-      if (format === 'docx') { data = await exportDocx(json, page, name, comments); encoding = 'base64' }
-      else if (format === 'odt') { data = await exportOdt(finalJson, page, name, comments); encoding = 'base64' }
-      else if (format === 'epub') { data = await exportEpub(finalHtml(), name, author); encoding = 'base64' }
-      else if (format === 'rtf') data = await exportRtf(finalJson, page, name, comments)
-      else if (format === 'folio') data = toFolio(json, page, comments)
-      else if (format === 'html') data = toHtmlPage(expandForExport(finalHtml()), name, page)
+      if (format === 'docx') { data = await exportDocx(json, page, name, comments, docStyles); encoding = 'base64' }
+      else if (format === 'odt') { data = await exportOdt(finalJson, page, name, comments, docStyles); encoding = 'base64' }
+      else if (format === 'epub') { data = await exportEpub(finalHtml(), name, author, stylesheetCss(docStyles, 'body') + tableStylesCss('body') + LIST_CSS + '.hidden-text { display: none } .media-print { font-style: italic } [data-dropcap]::first-letter { float: left; font-size: 3.3em; line-height: .85; padding-right: .08em }'); encoding = 'base64' }
+      else if (format === 'rtf') data = await exportRtf(finalJson, page, name, comments, docStyles)
+      else if (format === 'folio') data = toFolio(json, page, comments, docStyles)
+      else if (format === 'html') data = toHtmlPage(expandForExport(finalHtml()), name, page, stylesheetCss(docStyles, 'body') + tableStylesCss('body') + LIST_CSS + EXPORT_CSS)
       else if (format === 'md') data = toMarkdown(finalHtml())
       else data = toPlainText(finalText())
       return await platform.save({ path: opts.path, format, data, encoding, suggestedName: `${name}.${format}`, saveAs: opts.saveAs })
@@ -324,11 +363,11 @@ export default function App() {
       toast(`Couldn't save: ${(err as Error).message}`, 'error')
       return null
     }
-  }, [editor, meta.name, page, toast, comments, author])
+  }, [editor, meta.name, page, toast, comments, author, docStyles])
 
   // ---- Version history ----
   const docKey = meta.path || `unsaved:${baseName(meta.name)}`
-  const snapshot = useCallback((): VersionData => ({ content: editor!.getJSON(), page, comments }), [editor, page, comments])
+  const snapshot = useCallback((): VersionData => ({ content: editor!.getJSON(), page, comments, styles: docStyles } as VersionData), [editor, page, comments, docStyles])
   const saveVersion = useCallback(async (label: string, named: boolean, key = docKey) => {
     if (!editor) return
     await platform.saveVersion(key, { label, named, words: editor.storage.characterCount.words() as number }, snapshot())
@@ -361,7 +400,7 @@ export default function App() {
     exportAs: (f) => void exportAs(f),
     print: () => void platform.print(),
     toggleFocus: () => setFocus((v) => !v),
-    toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+    toggleTheme: () => setAppThemeId((id) => ((loadAppThemes().find((t) => t.id === id)?.base || 'light') === 'dark' ? 'light' : 'dark')),
     toggleOutline: () => setShowOutline((v) => !v),
     toggleInspector: () => setShowInspector((v) => !v),
     openFind: () => setFind(true),
@@ -373,7 +412,7 @@ export default function App() {
       input.click()
     },
     insertLink: () => setLinkOpen((editor?.getAttributes('link').href as string) || ''),
-    pageSetup: () => { setShowInspector(true); setSideTab('format'); toast('Page settings are in the panel on the right.') },
+    pageSetup: () => setDialog({ kind: 'pageSetup' }),
     addComment: () => {
       if (!editor || editor.state.selection.empty) { toast('Select some text to comment on.'); return }
       const id = newId()
@@ -488,10 +527,10 @@ export default function App() {
   useEffect(() => {
     if (!dirty || !editor) return
     const t = setInterval(() => {
-      void platform.writeRecovery({ savedAt: Date.now(), name: meta.name, path: meta.path, doc: { content: editor.getJSON(), page, comments } })
+      void platform.writeRecovery({ savedAt: Date.now(), name: meta.name, path: meta.path, doc: { content: editor.getJSON(), page, comments, styles: docStyles } })
     }, 5000)
     return () => clearInterval(t)
-  }, [dirty, editor, meta.name, meta.path, page])
+  }, [dirty, editor, meta.name, meta.path, page, comments, docStyles])
 
   useEffect(() => {
     if (desktop) return
@@ -512,12 +551,65 @@ export default function App() {
     selector: ({ editor: e }) => e ? { tracking: isTracking(e.state), changeCount: listChanges(e.state.doc).length } : { tracking: false, changeCount: 0 },
   }) || { tracking: false, changeCount: 0 }
 
+  // ---- Add-ons ----
+  const askUser = useCallback((question: string, initial?: string) => new Promise<string | null>((resolve) => setAsk({ question, initial, resolve })), [])
+  const runAddon = useCallback(async (a: Addon) => {
+    if (!editor) return
+    try {
+      await runAddonImpl(a, makeApi(editor, { toast: (m) => toast(m), ask: askUser, show: (title, text) => setDialog({ kind: 'show', title, text }) }))
+    } catch (err) {
+      console.error(err)
+      toast(`Add-on “${a.name}” failed: ${(err as Error).message}`, 'error')
+    }
+  }, [editor, toast, askUser])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const a = addons.find((x) => x.enabled && matchesShortcut(e, x.shortcut))
+      if (a) { e.preventDefault(); e.stopPropagation(); void runAddon(a) }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [addons, runAddon])
+  const addonCommands: Command[] = useMemo(() => addons.filter((a) => a.enabled).map((a): Command => ({
+    id: `addon:${a.id}`, title: `${a.icon ? a.icon + ' ' : ''}${a.name}`, group: 'Insert' as const, keywords: `add-on addon ${a.description || ''}`, shortcut: a.shortcut,
+    run: () => { void runAddon(a) },
+  })).concat(([
+    { id: 'addons:manage', title: 'Manage add-ons', group: 'View' as const, keywords: 'addon plugin extension customize', shortcut: undefined, run: () => setDialog({ kind: 'addons' }) },
+    { id: 'themes:app', title: 'App theme: create or switch', group: 'View' as const, keywords: 'theme colours look dark light customize', shortcut: undefined, run: () => setDialog({ kind: 'themes', tab: 'app' }) },
+    { id: 'themes:doc', title: 'Document themes', group: 'Format' as const, keywords: 'theme fonts colours design', shortcut: undefined, run: () => setDialog({ kind: 'themes', tab: 'doc' }) },
+    { id: 'font-dialog', title: 'Font…', group: 'Format' as const, keywords: 'font dialog underline spacing effects small caps', shortcut: undefined, run: () => setDialog({ kind: 'font' }) },
+    { id: 'para-dialog', title: 'Paragraph…', group: 'Format' as const, keywords: 'paragraph indent spacing borders shading keep', shortcut: undefined, run: () => setDialog({ kind: 'paragraph' }) },
+    { id: 'styles-manage', title: 'Manage styles', group: 'Format' as const, keywords: 'styles create modify', shortcut: undefined, run: () => setDialog({ kind: 'manageStyles' }) },
+    { id: 'insert-video', title: 'Insert video', group: 'Insert' as const, keywords: 'video youtube vimeo media movie', shortcut: undefined, run: () => setDialog({ kind: 'media', mediaKind: 'video' }) },
+    { id: 'insert-audio', title: 'Insert audio', group: 'Insert' as const, keywords: 'audio sound mp3 media', shortcut: undefined, run: () => setDialog({ kind: 'media', mediaKind: 'audio' }) },
+  ] as Command[])), [addons, runAddon])
+
+  // Small requests from components that don't own dialogs.
+  useEffect(() => {
+    const onToast = (e: Event) => toast((e as CustomEvent).detail as string)
+    const onImageUrl = async () => {
+      const url = await askUser('Picture web address (https://…)')
+      if (url) editorRef.current?.chain().focus().setImage({ src: /^(https?:|data:)/.test(url) ? url : `https://${url}` }).run()
+    }
+    window.addEventListener('folio:toast', onToast)
+    window.addEventListener('folio:image-url', onImageUrl)
+    return () => { window.removeEventListener('folio:toast', onToast); window.removeEventListener('folio:image-url', onImageUrl) }
+  }, [toast, askUser])
+
   // eslint-disable-next-line react-hooks/rules-of-hooks
   if (!editor) return null
 
+  const applyStyle = (st: StyleDef) => {
+    // A style from "My styles" travels with the document once used.
+    if (!st.builtIn && !docStyles[st.id] && loadMyStyles().some((m) => m.id === st.id)) setDocStyles({ ...docStyles, [st.id]: st })
+    applyStyleTo(editor, st)
+  }
+  const applyDocTheme = (t: DocTheme) => { setDocStyles(themeStyles(t, docStyles)); toast(`Applied the ${t.name} theme.`, 'ok') }
+  const closeDialog = () => { setDialog(null); editor.commands.focus() }
+
   const restore = () => {
-    const d = recovery!.doc as { content: object; page: PageSetup; comments?: Comments }
-    loadContent(d.content, { name: recovery!.name, path: null, format: null }, d.page, d.comments || {})
+    const d = recovery!.doc as { content: object; page: PageSetup; comments?: Comments; styles?: StyleSheet }
+    loadContent(d.content, { name: recovery!.name, path: null, format: null }, d.page, d.comments || {}, d.styles || {})
     setDirty(true)
     setRecovery(null)
     toast('Recovered your unsaved work. Save it to keep it.', 'ok')
@@ -546,7 +638,14 @@ export default function App() {
       </header>
 
       {showToolbar && !focus && (
-        <Toolbar editor={editor} app={actions} painter={!!painter} onPainter={actions.formatPainter} />
+        <Ribbon editor={editor} app={actions} painter={!!painter} page={page} setPage={(p) => { setPage(p); setDirty(true) }}
+          docStyles={docStyles} fonts={fonts} addons={addons} runAddon={(a) => void runAddon(a)} openDialog={setDialog}
+          newStyleFromSelection={() => setDialog({ kind: 'style', style: styleFromSelection(editor, ''), isNew: true })}
+          applyStyle={applyStyle} toast={toast} applyDocTheme={applyDocTheme}
+          appThemeId={appTheme.id} useAppTheme={(t) => setAppThemeId(t.id)}
+          view={{ outline: showOutline, side: showInspector, focus, dark: theme === 'dark', marks: showMarks, zoom, fit: zoomSetting === 'fit' }}
+          setView={(k) => { if (k === 'outline') setShowOutline((v) => !v); else if (k === 'side') setShowInspector((v) => !v); else if (k === 'focus') setFocus((v) => !v); else if (k === 'dark') actions.toggleTheme(); else setShowMarks((v) => !v) }}
+          setZoom={setZoom} />
       )}
       {painter && <div className="banner painter">Format painter is on: select the text to format, or press Esc to cancel.</div>}
 
@@ -572,34 +671,39 @@ export default function App() {
         {showOutline && !focus && <Outline editor={editor} />}
         <main className="canvas" ref={canvasRef} onMouseDown={(e) => { if (e.target === e.currentTarget) editor.commands.focus('end') }}>
           <div
-            className="page"
+            className={`page ${showMarks ? 'show-marks' : ''}`}
             ref={pageRef}
             style={{
               width: pagePx.w,
               minHeight: pageCount * pitch - PAGE_GAP,
-              padding: pagePx.m,
+              padding: `${pagePx.mt}px ${pagePx.mr}px ${pagePx.mb}px ${pagePx.ml}px`,
+              ['--sheet-bg' as string]: page.pageColor || undefined,
               zoom,
             }}
           >
             {Array.from({ length: pageCount }, (_, i) => (
-              <div key={`s${i}`} className="sheet" style={{ top: pitch * i, height: pagePx.h }} aria-hidden="true">
+              <div key={`s${i}`} className="sheet" style={{ top: pitch * i, height: pagePx.h, background: page.pageColor || undefined }} aria-hidden="true">
+                {page.pageBorder && <div className="sheet-border" style={{ border: `${page.pageBorder.width}pt ${page.pageBorder.style} ${page.pageBorder.color}`, inset: Math.max(12, Math.min(pagePx.mt, pagePx.ml) / 2) }} />}
+                {page.watermark?.text && <div className={`watermark ${page.watermark.diagonal ? 'diagonal' : ''}`} style={{ color: page.watermark.color, opacity: page.watermark.opacity }}>{page.watermark.text}</div>}
                 {pageCount > 1 && <span className="sheet-number">{i + 1}</span>}
               </div>
             ))}
             {Array.from({ length: pageCount }, (_, i) => (page.differentFirst && i === 0) ? null : (
               <div key={`hf${i}`}>
                 {page.header.text && (
-                  <div className={`hf-preview header align-${page.header.align}`} style={{ top: pitch * i + pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
+                  <div className={`hf-preview header align-${page.header.align}`} style={{ top: pitch * i + pagePx.mt / 2 - 8, left: pagePx.ml, right: pagePx.mr }}>
                     {fillTokens(page.header.text, i + 1, pageCount, baseName(meta.name))}
                   </div>
                 )}
                 {page.footer.text && (
-                  <div className={`hf-preview footer align-${page.footer.align}`} style={{ top: pitch * i + pagePx.h - pagePx.m / 2 - 8, left: pagePx.m, right: pagePx.m }}>
+                  <div className={`hf-preview footer align-${page.footer.align}`} style={{ top: pitch * i + pagePx.h - pagePx.mb / 2 - 8, left: pagePx.ml, right: pagePx.mr }}>
                     {fillTokens(page.footer.text, i + 1, pageCount, baseName(meta.name))}
                   </div>
                 )}
               </div>
             ))}
+            {page.watermark?.text && <div className={`print-watermark watermark ${page.watermark.diagonal ? 'diagonal' : ''}`} style={{ color: page.watermark.color, opacity: page.watermark.opacity }} aria-hidden="true">{page.watermark.text}</div>}
+            {page.pageBorder && <div className="print-border" style={{ border: `${page.pageBorder.width}pt ${page.pageBorder.style} ${page.pageBorder.color}` }} aria-hidden="true" />}
             <EditorContent editor={editor} />
             <Footnotes editor={editor} focusPos={footnoteFocus} onFocused={clearFootnoteFocus} />
           </div>
@@ -662,6 +766,7 @@ export default function App() {
             editor.chain().setTrackChanges(false).setContent(d.content).run() // undoable
             setPage(normalizePage(d.page as Partial<PageSetup>))
             setCommentsRaw((d.comments as Comments) || {})
+            setDocStylesRaw(((d as { styles?: StyleSheet }).styles) || {})
             setDirty(true)
             setHistoryOpen(false)
             toast(`Restored “${label}”. Save to keep it.`, 'ok')
@@ -695,7 +800,37 @@ export default function App() {
           }}
         />
       )}
-      {palette && <CommandPalette editor={editor} app={actions} onClose={() => setPalette(false)} />}
+      {palette && <CommandPalette editor={editor} app={actions} extra={addonCommands} onClose={() => setPalette(false)} />}
+      {dialog?.kind === 'font' && <FontDialog editor={editor} onClose={closeDialog} />}
+      {dialog?.kind === 'paragraph' && <ParagraphDialog editor={editor} onClose={closeDialog} />}
+      {dialog?.kind === 'style' && (
+        <StyleDialog initial={dialog.style} isNew={dialog.isNew} fonts={fonts} onClose={closeDialog}
+          onSave={(saved, everywhere) => {
+            const st = dialog.isNew ? { ...saved, id: newStyleId(saved.name) } : saved
+            setDocStyles(saveStyle(docStyles, st, everywhere))
+            if (dialog.isNew) applyStyleTo(editor, st)
+            closeDialog()
+            toast(dialog.isNew ? `Created the style “${st.name}”.` : `Updated “${st.name}”.`, 'ok')
+          }} />
+      )}
+      {dialog?.kind === 'manageStyles' && (
+        <ManageStylesDialog docStyles={docStyles} onChange={setDocStyles} onClose={closeDialog}
+          onEdit={(st) => setDialog({ kind: 'style', style: st, isNew: false })} onApply={(st) => applyStyle(st)} />
+      )}
+      {dialog?.kind === 'pageSetup' && <PageSetupDialog page={page} initialTab={dialog.tab} onClose={closeDialog} onSave={(p) => { setPage(p); setDirty(true) }} />}
+      {dialog?.kind === 'media' && <MediaDialog kind={dialog.mediaKind} onClose={closeDialog} onInsert={(a) => editor.chain().focus().insertMedia(a).run()} />}
+      {dialog?.kind === 'bookmark' && <BookmarkDialog editor={editor} onClose={closeDialog} />}
+      {dialog?.kind === 'crossref' && <CrossRefDialog editor={editor} onClose={closeDialog} />}
+      {dialog?.kind === 'show' && <ShowDialog title={dialog.title} text={dialog.text} onClose={closeDialog} />}
+      {dialog?.kind === 'addons' && (
+        <AddonsDialog addons={addons} onChange={setAddons} onClose={closeDialog} editId={dialog.editId}
+          onRun={(a) => { setDialog(null); void runAddon(a) }} styles={allStyles(docStyles)} fonts={fonts} />
+      )}
+      {dialog?.kind === 'themes' && (
+        <ThemesDialog initialTab={dialog.tab} docStyles={docStyles} fonts={fonts} onClose={closeDialog}
+          onApplyDoc={applyDocTheme} onAppTheme={(t) => setAppThemeId(t.id)} />
+      )}
+      {ask && <AskDialog question={ask.question} initial={ask.initial} onDone={(v) => { ask.resolve(v); setAsk(null) }} />}
       {linkOpen !== null && (
         <LinkDialog
           initial={linkOpen}

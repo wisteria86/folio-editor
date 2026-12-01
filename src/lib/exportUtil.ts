@@ -1,3 +1,4 @@
+import { TABLE_STYLES } from './blocks'
 // Helpers shared by the ODT and RTF writers.
 import type { JSONContent } from '@tiptap/react'
 
@@ -86,3 +87,14 @@ export function bytesToBase64(bytes: Uint8Array) {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(s)
 }
+
+/** Cell fill from a table's style (header colour, banded rows), as 6-digit hex. */
+export function styleFill(table: { attrs?: Record<string, unknown> }, header: boolean, bodyRow: number): string | undefined {
+  const ts = TABLE_STYLE_FILLS[(table.attrs?.tableStyle as string) || '']
+  if (header) return ts ? ts.header : 'f2f2f2'
+  if (ts?.band && table.attrs?.banded && bodyRow % 2 === 1) return ts.band
+  return undefined
+}
+const TABLE_STYLE_FILLS: Record<string, { header: string; band?: string }> = Object.fromEntries(
+  TABLE_STYLES.map((t) => [t.id, { header: t.header.slice(1), band: t.band?.slice(1) }]),
+)

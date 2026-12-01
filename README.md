@@ -26,6 +26,28 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 - **Footnotes:** `Ctrl+Alt+F` inserts one, and you type the note right under the text. They renumber themselves, and they are real footnotes in Word files.
 - **Also:** an automatic table of contents, a symbol picker, image resizing and alignment with alt text, Legal paper size, find and replace (with regex), focus mode, dark theme, zoom, spell check with right-click suggestions, drag-and-drop for images and documents, and clean paste (pasted text takes your document's style; there's a toggle to keep the source formatting).
 
+### New in 1.1
+
+- **Ribbon:** Home, Insert, Design, Layout, References, Review, View and Add-ons tabs. Table, Picture, Shape and Text box tabs appear when you select one of those. It collapses with the ▴ button.
+- **Every text option:** a full Font dialog with these options:
+  - underline styles and underline colour
+  - double strikethrough, small caps and all caps
+  - character spacing, scale and raised or lowered position
+  - hidden text
+  - shadow, outline, emboss and engrave
+  - text shading
+
+  A full colour picker covers theme colours, standard colours, recent colours and any custom colour.
+- **Paragraph dialog:** right indent, borders and shading, keep with next, keep lines together, and page break before.
+- **Styles you make:** create styles from a selection or from scratch, edit and delete them in Manage Styles, and choose whether a style is kept for this document or for every new document. Styles are saved inside .folio and .docx files and come back when you open them.
+- **Themes:** pick from nine app themes or make your own colours and font for Folio itself. Document themes change the fonts and colours of headings and body text in one click, and you can save any document's look as a reusable theme. You can share both kinds as `.folio-theme` files.
+- **Add-ons:** make your own quick formats, text snippets or small scripts, give them a keyboard shortcut, and run them from the ribbon or `Ctrl+K`. They can be shared as `.folio-addon` files, and examples are included.
+- **Insert:** pictures (from a file or a link, with wrap, rotate, flip and crop), videos and audio (from a file, YouTube or Vimeo), shapes, text boxes, bookmarks, cross-references, columns and drop caps.
+- **Lists:** legal numbering (1.1.1), 01, 02, …, custom bullet symbols and real tab stops.
+- **Page setup:** per-side margins, custom paper sizes, a page colour, a text watermark and a page border.
+- **Tables:** ready-made table styles with banded rows, border colours and table alignment.
+- **Long paragraphs and tables** now split across pages on screen too, keeping at least two lines together.
+
 ## Run it
 
 You need [Node.js](https://nodejs.org) 20 or newer.
@@ -75,4 +97,4 @@ On a Mac, use ⌘ instead of Ctrl.
 
 ## Known limits
 
-A single paragraph or table taller than a whole page isn't split across pages on screen (print and PDF do split it). Shapes, charts and text boxes in Word files are left out, and the banner says so when a file opens.
+Charts in Word files are left out, and the banner says so when a file opens. Watermarks are exported to Word and PDF only, drop caps don't carry into Word, and RTF files leave out shapes. Videos are links in Word, ODT and RTF.

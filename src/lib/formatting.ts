@@ -13,6 +13,17 @@ export interface ParagraphFormat {
   spaceBefore?: number // pt
   spaceAfter?: number // pt
   lineHeight?: string // multiple, e.g. "1.5"
+  rightIndent?: number | null
+  border?: string | null
+  borderColor?: string | null
+  borderStyle?: string | null
+  borderWidth?: number | null
+  shading?: string | null
+  keepNext?: boolean | null
+  keepLines?: boolean | null
+  pageBreakBefore?: boolean | null
+  styleId?: string | null
+  textAlign?: string | null
 }
 
 declare module '@tiptap/react' {
@@ -80,6 +91,35 @@ export const ParagraphFormatting = Extension.create({
           parseHTML: (el) => { const v = el.style.lineHeight; return v && /^[\d.]+$/.test(v) ? v : null },
           renderHTML: (a) => (a.lineHeight ? { style: `line-height: ${a.lineHeight}` } : {}),
         },
+        rightIndent: {
+          default: null,
+          parseHTML: (el) => { const v = el.style.marginRight; const c = v ? cm(v) : null; return c ? round(c) : null },
+          renderHTML: (a) => (a.rightIndent ? { style: `margin-right: ${a.rightIndent}cm` } : {}),
+        },
+        /** Paragraph border: box, top, bottom, left, right, topbottom */
+        border: {
+          default: null,
+          parseHTML: (el) => el.getAttribute('data-border'),
+          renderHTML: (a) => {
+            if (!a.border) return {}
+            const line = `${a.borderWidth || 1}px ${a.borderStyle || 'solid'} ${a.borderColor || '#7f7f7f'}`
+            const sides = a.border === 'box' ? ['top', 'right', 'bottom', 'left'] : a.border === 'topbottom' ? ['top', 'bottom'] : [a.border as string]
+            return { 'data-border': a.border, style: sides.map((s) => `border-${s}: ${line}`).join('; ') + '; padding: 2pt 4pt' }
+          },
+        },
+        borderColor: { default: null, parseHTML: (el) => el.getAttribute('data-border-color'), renderHTML: (a) => (a.borderColor ? { 'data-border-color': a.borderColor } : {}) },
+        borderStyle: { default: null, parseHTML: (el) => el.getAttribute('data-border-style'), renderHTML: (a) => (a.borderStyle ? { 'data-border-style': a.borderStyle } : {}) },
+        borderWidth: { default: null, parseHTML: (el) => num(el.getAttribute('data-border-width')), renderHTML: (a) => (a.borderWidth ? { 'data-border-width': String(a.borderWidth) } : {}) },
+        shading: {
+          default: null,
+          parseHTML: (el) => el.getAttribute('data-shading'),
+          renderHTML: (a) => (a.shading ? { 'data-shading': a.shading, style: `background-color: ${a.shading}` } : {}),
+        },
+        keepNext: { default: null, parseHTML: (el) => (el.getAttribute('data-keep-next') ? true : null), renderHTML: (a) => (a.keepNext ? { 'data-keep-next': 'true', style: 'break-after: avoid' } : {}) },
+        keepLines: { default: null, parseHTML: (el) => (el.getAttribute('data-keep-lines') ? true : null), renderHTML: (a) => (a.keepLines ? { 'data-keep-lines': 'true', style: 'break-inside: avoid' } : {}) },
+        pageBreakBefore: { default: null, parseHTML: (el) => (el.getAttribute('data-break-before') || el.style.breakBefore === 'page' ? true : null), renderHTML: (a) => (a.pageBreakBefore ? { 'data-break-before': 'true', style: 'break-before: page' } : {}) },
+        /** A named style (built-in like "title", or one the user made) */
+        styleId: { default: null, parseHTML: (el) => el.getAttribute('data-style'), renderHTML: (a) => (a.styleId ? { 'data-style': a.styleId } : {}) },
       },
     }]
   },

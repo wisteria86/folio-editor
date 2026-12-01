@@ -5,7 +5,8 @@
 
 import JSZip from 'jszip'
 import { ommlToLatex } from './math'
-import type { PageSetup } from './page'
+import { paperFromMm, type PageSetup } from './page'
+import type { StyleDef, StyleSheet } from './styles'
 import type { Comments } from './formatting'
 
 export interface ImportResult {
@@ -13,6 +14,7 @@ export interface ImportResult {
   html: string
   page: Partial<PageSetup>
   warnings: string[]
+  styles: StyleSheet
 }
 
 const HIGHLIGHT: Record<string, string> = {
@@ -45,7 +47,9 @@ const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg
 interface Ctx {
   zip: JSZip
   rels: Map<string, { target: string; external: boolean }>
-  styles: Map<string, { name: string; basedOn?: string }>
+  styles: Map<string, { name: string; basedOn?: string; el?: Element; type?: string }>
+  /** Word paragraph styles brought in as Folio styles */
+  docStyles: StyleSheet
   numFmt: Map<string, string> // `${numId}:${ilvl}` → 'bullet' | 'decimal' | …
   images: Map<string, string>
   footnotes: Map<string, string>
@@ -75,13 +79,13 @@ async function loadRels(zip: JSZip) {
 }
 
 async function loadStyles(zip: JSZip) {
-  const map = new Map<string, { name: string; basedOn?: string }>()
+  const map = new Map<string, { name: string; basedOn?: string; el?: Element; type?: string }>()
   const xml = await readText(zip, 'word/styles.xml')
   if (!xml) return map
   for (const s of descendants(parseXml(xml).documentElement, 'style')) {
     const id = attr(s, 'styleId')
     if (!id) continue
-    map.set(id, { name: (attr(kid(s, 'name'), 'val') || id).toLowerCase(), basedOn: attr(kid(s, 'basedOn'), 'val') || undefined })
+    map.set(id, { name: (attr(kid(s, 'name'), 'val') || id).toLowerCase(), basedOn: attr(kid(s, 'basedOn'), 'val') || undefined, el: s, type: attr(s, 'type') || 'paragraph' })
   }
   return map
 }
@@ -94,7 +98,12 @@ async function loadNumbering(zip: JSZip) {
   const abstract = new Map<string, Map<string, string>>()
   for (const a of kids(root, 'abstractNum')) {
     const lv = new Map<string, string>()
-    for (const l of kids(a, 'lvl')) lv.set(attr(l, 'ilvl') || '0', attr(kid(l, 'numFmt'), 'val') || 'decimal')
+    for (const l of kids(a, 'lvl')) {
+      const fmt = attr(kid(l, 'numFmt'), 'val') || 'decimal'
+      const text = attr(kid(l, 'lvlText'), 'val') || ''
+      // 1.1.1 numbering and custom bullet symbols
+      lv.set(attr(l, 'ilvl') || '0', fmt === 'decimal' && /%1\.%2/.test(text) ? 'legal' : fmt === 'bullet' && text && !'•◦▪·o\uf0b7\uf0a7\uf0d8'.includes(text) ? `bullet:${text}` : fmt)
+    }
     abstract.set(attr(a, 'abstractNumId')!, lv)
   }
   for (const n of kids(root, 'num')) {
@@ -111,12 +120,93 @@ function blockKind(ctx: Ctx, styleId: string | null): string {
     const name = st?.name || id.toLowerCase()
     const h = /^heading\s*(\d)$/.exec(name) || /^heading(\d)$/.exec(id.toLowerCase())
     if (h) return 'h' + Math.min(4, Math.max(1, +h[1]))
-    if (name === 'title') return 'h1'
-    if (name === 'subtitle') return 'h2'
-    if (name === 'quote' || name === 'intense quote') return 'blockquote'
+    if (name === 'quote') return 'blockquote'
     id = st?.basedOn || null
   }
   return 'p'
+}
+
+const FOLIO_BUILTIN: Record<string, string> = { title: 'title', subtitle: 'subtitle', 'intense quote': 'intense-quote', caption: 'caption', 'no spacing': 'no-spacing', note: 'emphasis-note' }
+const SKIP_STYLES = new Set(['normal', 'list paragraph', 'body text', 'default paragraph font', 'normal (web)', 'plain text'])
+
+/** A Word paragraph style → a Folio style id (creating the Folio style on first use). */
+function styleFor(ctx: Ctx, styleId: string | null, kind: string): string | null {
+  if (!styleId) return null
+  const st = ctx.styles.get(styleId)
+  if (!st || st.type !== 'paragraph') return null
+  if (FOLIO_BUILTIN[st.name]) return FOLIO_BUILTIN[st.name]
+  if (SKIP_STYLES.has(st.name) || /^heading\s*\d$/.test(st.name) || /^(toc|footnote|header|footer|list)/.test(st.name)) return null
+  const id = `w-${styleId.replace(/[^\w-]/g, '')}`
+  if (!ctx.docStyles[id]) {
+    const def: StyleDef = { id, name: (attr(kid(st.el, 'name'), 'val') || styleId), block: (kind.startsWith('h') ? kind : 'paragraph') as StyleDef['block'] }
+    // Walk the basedOn chain so inherited formatting comes along (nearest wins).
+    const chain: Element[] = []
+    for (let cur: typeof st | undefined = st, i = 0; cur?.el && i < 6; cur = cur.basedOn ? ctx.styles.get(cur.basedOn) : undefined, i++) {
+      if (['normal'].includes(cur.name)) break
+      chain.unshift(cur.el)
+    }
+    for (const el of chain) Object.assign(def, styleDefFrom(kid(el, 'rPr'), kid(el, 'pPr')))
+    ctx.docStyles[id] = def
+  }
+  return id
+}
+
+function styleDefFrom(rPr: Element | undefined, pPr: Element | undefined): Partial<StyleDef> {
+  const d: Partial<StyleDef> = {}
+  if (rPr) {
+    if (kid(rPr, 'b')) d.bold = isOn(kid(rPr, 'b'))
+    if (kid(rPr, 'i')) d.italic = isOn(kid(rPr, 'i'))
+    const u = attr(kid(rPr, 'u'), 'val')
+    if (u && u !== 'none') d.underline = true
+    if (isOn(kid(rPr, 'caps'))) d.allCaps = true
+    if (isOn(kid(rPr, 'smallCaps'))) d.smallCaps = true
+    const color = attr(kid(rPr, 'color'), 'val')
+    if (color && /^[0-9a-f]{6}$/i.test(color)) d.color = `#${color}`
+    const sz = attr(kid(rPr, 'sz'), 'val')
+    if (sz) d.size = +sz / 2
+    const font = attr(kid(rPr, 'rFonts'), 'ascii') || attr(kid(rPr, 'rFonts'), 'hAnsi')
+    if (font) d.font = /\s/.test(font) ? `"${font}"` : font
+    const sp = attr(kid(rPr, 'spacing'), 'val')
+    if (sp && +sp) d.letterSpacing = +sp / 20
+    const shd = attr(kid(rPr, 'shd'), 'fill')
+    if (shd && /^[0-9a-f]{6}$/i.test(shd) && shd.toUpperCase() !== 'FFFFFF') d.highlight = `#${shd}`
+  }
+  if (pPr) {
+    const jc = attr(kid(pPr, 'jc'), 'val')
+    if (jc) d.align = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : jc === 'both' ? 'justify' : 'left'
+    const sp = kid(pPr, 'spacing')
+    if (attr(sp, 'before') != null) d.spaceBefore = +attr(sp, 'before')! / 20
+    if (attr(sp, 'after') != null) d.spaceAfter = +attr(sp, 'after')! / 20
+    const line = attr(sp, 'line')
+    if (line && (!attr(sp, 'lineRule') || attr(sp, 'lineRule') === 'auto')) d.lineHeight = Math.round((+line / 240) * 100) / 100
+    const ind = kid(pPr, 'ind')
+    const left = +(attr(ind, 'left') || attr(ind, 'start') || 0)
+    if (left) d.indent = Math.round((left / 567) * 100) / 100
+    const fl = +(attr(ind, 'firstLine') || 0) - +(attr(ind, 'hanging') || 0)
+    if (fl) d.firstLine = Math.round((fl / 567) * 100) / 100
+    const shd = attr(kid(pPr, 'shd'), 'fill')
+    if (shd && /^[0-9a-f]{6}$/i.test(shd) && shd.toUpperCase() !== 'FFFFFF') d.shading = `#${shd}`
+    const b = borderOf(kid(pPr, 'pBdr'))
+    if (b) { d.border = b.kind as StyleDef['border']; d.borderColor = b.color }
+  }
+  return d
+}
+
+/** w:pBdr → Folio border kind, colour, style and width */
+function borderOf(pBdr: Element | undefined) {
+  if (!pBdr) return null
+  const on = (side: string) => { const e = kid(pBdr, side); return e && !['nil', 'none'].includes(attr(e, 'val') || '') ? e : undefined }
+  const t = on('top'), b = on('bottom'), l = on('left') || on('start'), r = on('right') || on('end')
+  const kind = t && b && l && r ? 'box' : t && b ? 'topbottom' : t ? 'top' : b ? 'bottom' : l ? 'left' : r ? 'right' : null
+  if (!kind) return null
+  const e = (t || b || l || r)!
+  const color = attr(e, 'color')
+  const val = attr(e, 'val') || 'single'
+  return {
+    kind, color: color && /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : undefined,
+    style: val === 'double' ? 'double' : /dash/.test(val) ? 'dashed' : /dot/.test(val) ? 'dotted' : 'solid',
+    width: Math.max(1, Math.round((+(attr(e, 'sz') || 4) / 6) * 2) / 2),
+  }
 }
 
 async function imageSrc(ctx: Ctx, rid: string | null): Promise<string | null> {
@@ -145,8 +235,15 @@ function runStyle(rPr: Element | undefined): { open: string; close: string } {
   if (isOn(kid(rPr, 'b'))) wrap('<strong>', '</strong>')
   if (isOn(kid(rPr, 'i'))) wrap('<em>', '</em>')
   const u = kid(rPr, 'u')
-  if (u && attr(u, 'val') !== 'none') wrap('<u>', '</u>')
-  if (isOn(kid(rPr, 'strike')) || isOn(kid(rPr, 'dstrike'))) wrap('<s>', '</s>')
+  const uv = attr(u, 'val')
+  if (u && uv !== 'none') {
+    const variant = ({ double: 'double', thick: 'thick', dotted: 'dotted', dottedHeavy: 'dotted', dash: 'dashed', dashedHeavy: 'dashed', dashLong: 'dashed', wave: 'wavy', wavyHeavy: 'wavy', wavyDouble: 'wavy' } as Record<string, string>)[uv || '']
+    const uc = attr(u, 'color')
+    const ucol = uc && /^[0-9a-f]{6}$/i.test(uc) ? `#${uc}` : null
+    wrap(`<u${variant ? ` data-variant="${variant}"` : ''}${ucol ? ` data-underline-color="${ucol}"` : ''}>`, '</u>')
+  }
+  if (isOn(kid(rPr, 'dstrike'))) wrap('<s data-double="true">', '</s>')
+  else if (isOn(kid(rPr, 'strike'))) wrap('<s>', '</s>')
   const va = attr(kid(rPr, 'vertAlign'), 'val')
   if (va === 'superscript') wrap('<sup>', '</sup>')
   if (va === 'subscript') wrap('<sub>', '</sub>')
@@ -157,7 +254,22 @@ function runStyle(rPr: Element | undefined): { open: string; close: string } {
   if (sz) css.push(`font-size: ${+sz / 2}pt`)
   const font = attr(kid(rPr, 'rFonts'), 'ascii') || attr(kid(rPr, 'rFonts'), 'hAnsi')
   if (font) css.push(`font-family: ${/\s/.test(font) ? `"${font}"` : font}`)
-  if (css.length) wrap(`<span style="${esc(css.join('; '))}">`, '</span>')
+  if (isOn(kid(rPr, 'smallCaps'))) css.push('font-variant: small-caps')
+  if (isOn(kid(rPr, 'caps'))) css.push('text-transform: uppercase')
+  const spc = attr(kid(rPr, 'spacing'), 'val')
+  if (spc && +spc) css.push(`letter-spacing: ${+spc / 20}pt`)
+  const sc = attr(kid(rPr, 'w'), 'val')
+  if (sc && +sc !== 100) css.push(`transform: scaleX(${+sc / 100})`)
+  const extra: string[] = []
+  const pos = attr(kid(rPr, 'position'), 'val')
+  if (pos && +pos) extra.push(`data-shift="${+pos / 2}"`)
+  if (isOn(kid(rPr, 'vanish'))) extra.push('data-hidden="true"')
+  if (isOn(kid(rPr, 'emboss'))) extra.push('data-effect="emboss"')
+  else if (isOn(kid(rPr, 'imprint'))) extra.push('data-effect="engrave"')
+  else if (isOn(kid(rPr, 'shadow'))) extra.push('data-effect="shadow"')
+  else if (isOn(kid(rPr, 'outline'))) extra.push('data-effect="outline"')
+  // Text styles are read from <span style>, so always give one.
+  if (css.length || extra.length) wrap(`<span ${extra.join(' ')} style="${esc(css.join('; ') || 'font-kerning: auto')}">`, '</span>')
   const hl = attr(kid(rPr, 'highlight'), 'val')
   const shd = attr(kid(rPr, 'shd'), 'fill')
   const bg = hl && hl !== 'none' ? HIGHLIGHT[hl] : shd && /^[0-9a-f]{6}$/i.test(shd) && shd.toUpperCase() !== 'FFFFFF' ? '#' + shd : null
@@ -262,7 +374,19 @@ async function inlines(ctx: Ctx, parent: Element): Promise<string> {
         if (i >= 0) ctx.openComments.splice(i, 1)
         break
       }
+      case 'bookmarkStart': {
+        const name = attr(el, 'name') || ''
+        if (name && !name.startsWith('_') && !/^h_\d+$/.test(name)) out += `<span data-bookmark="${esc(name.replace(/^bm_/, ''))}"></span>`
+        break
+      }
       case 'hyperlink': {
+        const anchor = attr(el, 'anchor')
+        if (anchor && !attr(el, 'id')) {
+          const label = (descendants(el, 't').map((t) => t.textContent).join('')) || anchor
+          const target = /^h_\d+$/.test(anchor) ? anchor.replace('_', '-') : `bm-${anchor.replace(/^bm_/, '')}`
+          out += `<a data-xref="" data-target="${esc(target)}">${esc(label)}</a>`
+          break
+        }
         const rel = ctx.rels.get(attr(el, 'id') || '')
         const href = rel?.external ? rel.target : null
         const inner = await inlines(ctx, el)
@@ -328,7 +452,21 @@ async function body(ctx: Ctx, container: Element): Promise<string> {
     if (attr(sp, 'after') != null) css.push(`margin-bottom: ${+attr(sp, 'after')! / 20}pt`)
     const line = attr(sp, 'line'), rule = attr(sp, 'lineRule')
     if (line && (!rule || rule === 'auto')) css.push(`line-height: ${Math.round((+line / 240) * 100) / 100}`)
-    const alignAttr = css.length ? ` style="${css.join('; ')}"` : ''
+    const right = +(attr(ind, 'right') || attr(ind, 'end') || 0)
+    if (right && !inList) css.push(`margin-right: ${Math.round((right / 567) * 100) / 100}cm`)
+    const dataAttrs: string[] = []
+    const pshd = attr(kid(pPr, 'shd'), 'fill')
+    if (pshd && /^[0-9a-f]{6}$/i.test(pshd) && pshd.toUpperCase() !== 'FFFFFF') { dataAttrs.push(`data-shading="#${pshd}"`); css.push(`background-color: #${pshd}`) }
+    const bd = borderOf(kid(pPr, 'pBdr'))
+    if (bd) {
+      dataAttrs.push(`data-border="${bd.kind}"`, `data-border-style="${bd.style}"`, `data-border-width="${bd.width}"`)
+      if (bd.color) dataAttrs.push(`data-border-color="${bd.color}"`)
+    }
+    if (isOn(kid(pPr, 'keepNext')) && kind === 'p') dataAttrs.push('data-keep-next="true"')
+    if (isOn(kid(pPr, 'keepLines'))) dataAttrs.push('data-keep-lines="true"')
+    const folioStyle = styleFor(ctx, attr(kid(pPr, 'pStyle'), 'val'), kind)
+    if (folioStyle) dataAttrs.push(`data-style="${folioStyle}"`)
+    const alignAttr = (css.length ? ` style="${css.join('; ')}"` : '') + (dataAttrs.length ? ' ' + dataAttrs.join(' ') : '')
     const imgAlign = align === 'center' || align === 'right' ? align : null
     const inner = await inlines(ctx, el)
     const numPr = kid(pPr, 'numPr')
@@ -340,10 +478,15 @@ async function body(ctx: Ctx, container: Element): Promise<string> {
     // Lists
     if (numId && numId !== '0' && kind === 'p') {
       const fmt = ctx.numFmt.get(`${numId}:${level}`) || 'decimal'
-      const tag: 'ul' | 'ol' = fmt === 'bullet' || fmt === 'none' ? 'ul' : 'ol'
+      const tag: 'ul' | 'ol' = fmt.startsWith('bullet') || fmt === 'none' ? 'ul' : 'ol'
       const olType = ({ lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' } as Record<string, string>)[fmt]
-      const open = tag === 'ol' && olType ? `<ol type="${olType}">` : `<${tag}>`
+      const open = fmt === 'legal' ? '<ol data-number-format="legal">'
+        : fmt === 'decimalZero' ? '<ol data-number-format="decimal-leading-zero">'
+        : fmt.startsWith('bullet:') ? `<ul style="list-style-type: &quot;${esc(fmt.slice(7))}  &quot;">`
+        : tag === 'ol' && olType ? `<ol type="${olType}">` : `<${tag}>`
       const depth = level + 1
+      // nested levels of a legal list are part of it
+      if (fmt === 'legal' && stack.length) { /* keep nesting */ }
       if (stack.length && stack.length >= depth && stack[depth - 1].tag !== tag) closeLists(depth - 1)
       if (stack.length > depth) closeLists(depth)
       if (stack.length === depth) html += '</li><li>'
@@ -466,6 +609,7 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
     zip,
     rels: await loadRels(zip),
     styles: await loadStyles(zip),
+    docStyles: {},
     numFmt: await loadNumbering(zip),
     images: new Map(),
     footnotes: new Map(),
@@ -496,15 +640,30 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
   const sect = kid(bodyEl, 'sectPr')
   const pgSz = kid(sect, 'pgSz')
   if (pgSz) {
-    const w = +(attr(pgSz, 'w') || 0)
-    page.size = Math.abs(w - 12240) < 200 ? 'Letter' : 'A4'
-    if (attr(pgSz, 'orient') === 'landscape') page.landscape = true
+    const w = +(attr(pgSz, 'w') || 11906)
+    const h = +(attr(pgSz, 'h') || 16838)
+    const paper = paperFromMm((w / 1440) * 25.4, (h / 1440) * 25.4)
+    page.size = paper.size
+    page.landscape = paper.landscape
+    if (paper.customSize) page.customSize = paper.customSize
   }
   const pgMar = kid(sect, 'pgMar')
   if (pgMar) {
-    const left = +(attr(pgMar, 'left') || 1440)
-    page.marginCm = Math.round((left / 567) * 10) / 10
+    const cm = (k: string) => Math.round((+(attr(pgMar, k) || 1440) / 567) * 100) / 100
+    const m = { top: cm('top'), right: cm('right'), bottom: cm('bottom'), left: cm('left') }
+    page.marginCm = m.left
+    if (!(m.top === m.left && m.right === m.left && m.bottom === m.left)) page.margins = m
   }
+  const pgB = kid(sect, 'pgBorders')
+  if (pgB) {
+    const e = kids(pgB).find((x) => !['nil', 'none'].includes(attr(x, 'val') || ''))
+    if (e) {
+      const val = attr(e, 'val') || 'single'
+      page.pageBorder = { style: val === 'double' ? 'double' : /dash/.test(val) ? 'dashed' : /dot/.test(val) ? 'dotted' : 'solid', color: /^[0-9a-f]{6}$/i.test(attr(e, 'color') || '') ? `#${attr(e, 'color')}` : '#404040', width: Math.max(0.5, +(attr(e, 'sz') || 12) / 8) }
+    }
+  }
+  const bg = attr(kid(doc, 'background'), 'color')
+  if (bg && /^[0-9a-f]{6}$/i.test(bg) && bg.toUpperCase() !== 'FFFFFF') page.pageColor = `#${bg}`
   if (sect) {
     const titlePage = isOn(kid(sect, 'titlePg'))
     for (const kind of ['header', 'footer'] as const) {
@@ -513,6 +672,12 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
       if (!rel) continue
       const xml = await readText(zip, 'word/' + rel.target.replace(/^\.?\//, ''))
       if (!xml) continue
+      const tp = xml.match(/<v:textpath[^>]*string="([^"]*)"/)
+      if (tp && kind === 'header') {
+        const fill = /fillcolor="(#?[0-9a-fA-F]{6}|[a-z]+)"/.exec(xml)?.[1] || '#c0c0c0'
+        const op = /<v:fill[^>]*opacity="([\d.]+)(f?)"/.exec(xml)
+        page.watermark = { text: tp[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&'), color: fill.startsWith('#') ? fill : fill === 'silver' ? '#c0c0c0' : '#c0c0c0', opacity: op ? (op[2] ? +op[1] / 65536 : +op[1]) : 0.5, diagonal: /rotation:\s*3\d\d/.test(xml) }
+      }
       const hf = readHeaderFooter(parseXml(xml).documentElement)
       if (hf.text) {
         page[kind] = hf
@@ -527,5 +692,5 @@ export async function importDocx(bytes: Uint8Array): Promise<ImportResult> {
   if (descendants(bodyEl, 'instrText').some((t) => /TOC/.test(t.textContent || ''))) {
     ctx.warn.add('The table of contents was imported as plain text.')
   }
-  return { html, page, comments: ctx.comments, warnings: [...ctx.warn] }
+  return { html, page, comments: ctx.comments, warnings: [...ctx.warn], styles: ctx.docStyles }
 }

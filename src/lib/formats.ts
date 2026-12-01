@@ -1,8 +1,9 @@
 // Plain formats: native .folio, HTML, Markdown and plain text — both directions.
 import TurndownService from 'turndown'
 import type { JSONContent } from '@tiptap/react'
-import { normalizePage, pageDims, type PageSetup } from './page'
+import { marginsOf, normalizePage, pageDims, type PageSetup } from './page'
 import type { Comments } from './formatting'
+import type { StyleSheet } from './styles'
 
 export interface FolioFile {
   format: 'folio'
@@ -10,18 +11,19 @@ export interface FolioFile {
   page: PageSetup
   content: JSONContent
   comments?: Comments
+  styles?: StyleSheet
   savedAt: string
 }
 
-export function toFolio(content: JSONContent, page: PageSetup, comments: Comments = {}): string {
-  const file: FolioFile = { format: 'folio', version: 1, page, content, comments, savedAt: new Date().toISOString() }
+export function toFolio(content: JSONContent, page: PageSetup, comments: Comments = {}, styles: StyleSheet = {}): string {
+  const file: FolioFile = { format: 'folio', version: 1, page, content, comments, styles, savedAt: new Date().toISOString() }
   return JSON.stringify(file)
 }
 
-export function fromFolio(text: string): { content: JSONContent; page: PageSetup; comments: Comments } {
+export function fromFolio(text: string): { content: JSONContent; page: PageSetup; comments: Comments; styles: StyleSheet } {
   const f = JSON.parse(text) as FolioFile
   if (f.format !== 'folio' || !f.content) throw new Error('This is not a Folio document.')
-  return { content: f.content, page: normalizePage(f.page), comments: f.comments || {} }
+  return { content: f.content, page: normalizePage(f.page), comments: f.comments || {}, styles: f.styles || {} }
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -58,8 +60,9 @@ export function expandForExport(bodyHtml: string): string {
 }
 
 /** A standalone web page that looks like the printed document. */
-export function toHtmlPage(bodyHtml: string, title: string, page: PageSetup): string {
+export function toHtmlPage(bodyHtml: string, title: string, page: PageSetup, extraCss = ''): string {
   const d = pageDims(page)
+  const mg = marginsOf(page)
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -67,8 +70,8 @@ export function toHtmlPage(bodyHtml: string, title: string, page: PageSetup): st
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <style>
-  @page { size: ${d.w}mm ${d.h}mm; margin: ${page.marginCm}cm; }
-  body { font-family: Calibri, Carlito, "Segoe UI", system-ui, sans-serif; font-size: 11pt; line-height: 1.5; color: #1d1d1f; max-width: ${d.w - page.marginCm * 20}mm; margin: 2rem auto; padding: 0 1rem; }
+  @page { size: ${d.w}mm ${d.h}mm; margin: ${mg.top}cm ${mg.right}cm ${mg.bottom}cm ${mg.left}cm; }
+  body { font-family: Calibri, Carlito, "Segoe UI", system-ui, sans-serif; font-size: 11pt; line-height: 1.5; color: #1d1d1f; max-width: ${d.w - (mg.left + mg.right) * 10}mm;${page.pageColor ? ` background: ${page.pageColor};` : ''} margin: 2rem auto; padding: 0 1rem; }
   h1 { font-size: 20pt; } h2 { font-size: 16pt; } h3 { font-size: 13pt; } h4 { font-size: 11pt; font-style: italic; }
   blockquote { border-left: 3px solid #bbb; margin-left: 0; padding-left: 1em; color: #555; font-style: italic; }
   table { border-collapse: collapse; width: 100%; margin: 1em 0; }
@@ -82,6 +85,9 @@ export function toHtmlPage(bodyHtml: string, title: string, page: PageSetup): st
   ul[data-type="taskList"] li { display: flex; gap: .5em; }
   .toc ul { list-style: none; padding-left: 0; }
   .footnotes { font-size: 9pt; color: #555; }
+  .hidden-text { display: none; }
+  .columns { column-gap: 1.25cm; }
+${extraCss}
 </style>
 </head>
 <body>

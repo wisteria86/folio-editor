@@ -1,11 +1,13 @@
 // Editor JSON → OpenDocument Text (.odt), for LibreOffice, Google Docs, Pages and Word.
 import JSZip from 'jszip'
+import { allStyles, type StyleDef, type StyleSheet } from './styles'
+import { shapeSvg } from './blocks'
 import type { JSONContent } from '@tiptap/react'
-import { pageDims, type HeaderFooter, type PageSetup } from './page'
+import { marginsOf, pageDims, type HeaderFooter, type PageSetup } from './page'
 import { headingsOf, type Comments } from './formatting'
 import { loadImage } from './docxExport'
 import { latexToMathml } from './math'
-import { BULLETS, NUMBER_CYCLE, firstFont, hex6, sizePt, tableGrid } from './exportUtil'
+import { styleFill, BULLETS, NUMBER_CYCLE, firstFont, hex6, sizePt, tableGrid } from './exportUtil'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -62,6 +64,9 @@ class OdtWriter {
   firstMaster = false
   private remaining = new Map<string, number>()
 
+  styles: StyleDef[] = []
+  modified = new Set<string>()
+  sections = 0
   constructor(public doc: JSONContent, public comments: Comments) {
     const count = (n: JSONContent) => {
       for (const m of n.marks || []) {
@@ -91,6 +96,10 @@ class OdtWriter {
     if (n.type === 'image' && n.attrs?.src && !this.images.has(n.attrs.src)) {
       this.images.set(n.attrs.src, await loadImage(n.attrs.src, n.attrs.width ? +n.attrs.width : undefined))
     }
+    if (n.type === 'shape' && !this.images.has(shapeKey(n))) {
+      const svg = shapeSvg(n.attrs as Parameters<typeof shapeSvg>[0])
+      this.images.set(shapeKey(n), await loadImage(`data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`))
+    }
     for (const c of n.content || []) await this.preload(c)
   }
 
@@ -103,11 +112,50 @@ class OdtWriter {
     if (a.spaceBefore != null) p.push(`fo:margin-top="${a.spaceBefore}pt"`)
     if (a.spaceAfter != null) p.push(`fo:margin-bottom="${a.spaceAfter}pt"`)
     if (a.lineHeight) p.push(`fo:line-height="${Math.round(parseFloat(a.lineHeight) * 100)}%"`)
+    if (a.rightIndent) p.push(`fo:margin-right="${a.rightIndent}cm"`)
+    if (a.shading) p.push(`fo:background-color="${a.shading}"`)
+    if (a.border) {
+      const line = `${((a.borderWidth || 1) * 0.75).toFixed(2)}pt ${a.borderStyle === 'double' ? 'double' : a.borderStyle === 'dashed' ? 'dashed' : a.borderStyle === 'dotted' ? 'dotted' : 'solid'} ${a.borderColor || '#7f7f7f'}`
+      const sides = a.border === 'box' ? ['top', 'bottom', 'left', 'right'] : a.border === 'topbottom' ? ['top', 'bottom'] : [a.border]
+      p.push(...sides.map((x: string) => `fo:border-${x}="${line}"`), 'fo:padding="0.1cm"')
+    }
+    if (a.keepNext) p.push('fo:keep-with-next="always"')
+    if (a.keepLines) p.push('fo:keep-together="always"')
+    if (a.pageBreakBefore) p.push('fo:break-before="page"')
+    // Named styles are written into the paragraph's own formatting.
+    const implicit = n.type === 'heading' ? `h${a.level || 1}` : n.type === 'paragraph' ? 'normal' : ''
+    const st = a.styleId ? this.styles.find((x) => x.id === a.styleId) : this.modified.has(implicit) ? this.styles.find((x) => x.id === implicit) : undefined
+    let textProps = ''
+    if (st) {
+      if (st.align && !a.textAlign) p.push(`fo:text-align="${ALIGN[st.align] || 'start'}"`)
+      if (st.spaceBefore != null && a.spaceBefore == null) p.push(`fo:margin-top="${st.spaceBefore}pt"`)
+      if (st.spaceAfter != null && a.spaceAfter == null) p.push(`fo:margin-bottom="${st.spaceAfter}pt"`)
+      if (st.lineHeight && !a.lineHeight) p.push(`fo:line-height="${Math.round(st.lineHeight * 100)}%"`)
+      if (st.indent && !a.indent) p.push(`fo:margin-left="${st.indent}cm"`)
+      if (st.firstLine && !a.firstLine) p.push(`fo:text-indent="${st.firstLine}cm"`)
+      if (st.shading && !a.shading) p.push(`fo:background-color="${st.shading}"`, 'fo:padding="0.1cm"')
+      if (st.border && !a.border) {
+        const sides = st.border === 'box' ? ['top', 'bottom', 'left', 'right'] : st.border === 'topbottom' ? ['top', 'bottom'] : [st.border]
+        p.push(...sides.map((x) => `fo:border-${x}="${st.border === 'left' ? '2.25pt' : '0.75pt'} solid ${st.borderColor || '#7f7f7f'}"`), 'fo:padding="0.1cm"')
+      }
+      const t: string[] = []
+      if (st.font) t.push(`style:font-name="${esc(firstFont(st.font)!)}" fo:font-family="'${esc(firstFont(st.font)!)}'"`)
+      if (st.size) t.push(`fo:font-size="${st.size}pt"`)
+      if (st.color) t.push(`fo:color="${st.color}"`)
+      if (st.bold != null) t.push(`fo:font-weight="${st.bold ? 'bold' : 'normal'}"`)
+      if (st.italic != null) t.push(`fo:font-style="${st.italic ? 'italic' : 'normal'}"`)
+      if (st.underline) t.push('style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"')
+      if (st.allCaps) t.push('fo:text-transform="uppercase"')
+      if (st.smallCaps) t.push('fo:font-variant="small-caps"')
+      if (st.letterSpacing) t.push(`fo:letter-spacing="${st.letterSpacing}pt"`)
+      if (st.highlight) t.push(`fo:background-color="${st.highlight}"`)
+      if (t.length) textProps = `<style:text-properties ${t.join(' ')}/>`
+    }
     if (more) p.push(more)
     let extra = `style:parent-style-name="${parent}"`
     if (this.firstMaster) { extra += ' style:master-page-name="First_20_Page"'; this.firstMaster = false }
-    else if (!p.length) return parent
-    return this.style('paragraph', 'P', `<style:paragraph-properties ${p.join(' ')}/>`, extra)
+    else if (!p.length && !textProps) return parent
+    return this.style('paragraph', 'P', `<style:paragraph-properties ${p.join(' ')}/>${textProps}`, extra)
   }
 
   inline(nodes: JSONContent[] = [], code = false): string {
@@ -122,6 +170,9 @@ class OdtWriter {
       }
       if (n.type === 'image') { out += this.imageFrame(n); continue }
       if (n.type === 'mathInline') { out += this.formula(n.attrs?.latex || '', false); continue }
+      if (n.type === 'shape') { out += this.imageFrame({ type: 'image', attrs: { src: shapeKey(n), width: n.attrs?.width, height: n.attrs?.height } }); continue }
+      if (n.type === 'bookmark') { out += `<text:bookmark text:name="bm-${esc(n.attrs?.name || '')}"/>`; continue }
+      if (n.type === 'crossRef') { out += `<text:a xlink:type="simple" xlink:href="#${esc(n.attrs?.target || '')}">${odfText(n.attrs?.label || '')}</text:a>`; continue }
       if (n.type !== 'text') continue
       const marks = n.marks || []
       const has = (t: string) => marks.find((m) => m.type === t)
@@ -129,8 +180,23 @@ class OdtWriter {
       const props: string[] = []
       if (has('bold')) props.push('fo:font-weight="bold"')
       if (has('italic')) props.push('fo:font-style="italic"')
-      if (has('underline') || has('link')) props.push('style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"')
-      if (has('strike')) props.push('style:text-line-through-style="solid"')
+      const ul = has('underline')?.attrs || {}
+      if (has('underline') || has('link')) {
+        const v = ul.variant as string | undefined
+        const stl = v === 'dotted' ? 'dotted' : v === 'dashed' ? 'dash' : v === 'wavy' ? 'wave' : 'solid'
+        props.push(`style:text-underline-style="${stl}" style:text-underline-width="${v === 'thick' ? 'bold' : 'auto'}" style:text-underline-color="${ul.color || 'font-color'}"${v === 'double' ? ' style:text-underline-type="double"' : ''}`)
+      }
+      if (has('strike')) props.push(`style:text-line-through-style="solid"${has('strike')!.attrs?.double ? ' style:text-line-through-type="double"' : ''}`)
+      if (ts.smallCaps) props.push('fo:font-variant="small-caps"')
+      if (ts.allCaps) props.push('fo:text-transform="uppercase"')
+      if (ts.letterSpacing) props.push(`fo:letter-spacing="${ts.letterSpacing}pt"`)
+      if (ts.textScale) props.push(`style:text-scale="${ts.textScale}%"`)
+      if (ts.hidden) props.push('text:display="none"')
+      if (ts.effect === 'emboss') props.push('style:font-relief="embossed"')
+      if (ts.effect === 'engrave') props.push('style:font-relief="engraved"')
+      if (ts.effect === 'shadow' || ts.effect === 'glow') props.push('fo:text-shadow="1pt 1pt"')
+      if (ts.effect === 'outline') props.push('style:text-outline="true"')
+      if (ts.shading && !has('highlight')) props.push(`fo:background-color="${ts.shading}"`)
       if (has('superscript')) props.push('style:text-position="super 58%"')
       if (has('subscript')) props.push('style:text-position="sub 58%"')
       const color = hex6(ts.color) || (has('link') ? '1f5fbf' : undefined)
@@ -208,7 +274,16 @@ class OdtWriter {
     const task = n.type === 'taskList'
     let styleAttr = ''
     if (level === 0) {
-      const name = ordered ? `LN_${NUM_FORMAT[n.attrs?.type] ? n.attrs!.type : '1'}` : `LB_${task ? 'task' : n.attrs?.bulletStyle || 'disc'}`
+      const nf = n.attrs?.numberFormat as string | undefined
+      const fmtKey = nf === 'legal' ? 'legal' : nf ? ({ decimal: '1', 'lower-alpha': 'a', 'upper-alpha': 'A', 'lower-roman': 'i', 'upper-roman': 'I', 'decimal-leading-zero': '1' } as Record<string, string>)[nf] || '1' : NUM_FORMAT[n.attrs?.type] ? n.attrs!.type : '1'
+      let bullet = task ? 'task' : n.attrs?.bulletStyle || 'disc'
+      if (!task && !BULLETS[bullet]) {
+        // a custom symbol: name the style by its code point
+        const sym = String(bullet).replace(/^["']|["']$/g, '').trim() || '•'
+        bullet = `sym${[...sym].map((c) => c.codePointAt(0)!.toString(16)).join('_')}`
+        this.symbols.set(bullet, sym)
+      }
+      const name = ordered ? `LN_${fmtKey}` : `LB_${bullet}`
       styleAttr = ` text:style-name="${this.listStyle(name)}"`
     }
     let out = `<text:list${styleAttr}>`
@@ -227,18 +302,21 @@ class OdtWriter {
   }
 
   private listStyles = new Set<string>()
+  private symbols = new Map<string, string>()
   listStyle(name: string) {
     if (this.listStyles.has(name)) return name
     this.listStyles.add(name)
     let levels = ''
     for (let l = 1; l <= 10; l++) {
       const pos = `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${(l * 0.635 + 0.635).toFixed(3)}cm" fo:text-indent="-0.635cm" fo:margin-left="${(l * 0.635 + 0.635).toFixed(3)}cm"/></style:list-level-properties>`
-      if (name.startsWith('LN_')) {
+      if (name === 'LN_legal') {
+        levels += `<text:list-level-style-number text:level="${l}" style:num-suffix="." style:num-format="1" text:display-levels="${l}">${pos}</text:list-level-style-number>`
+      } else if (name.startsWith('LN_')) {
         const fmt = l === 1 ? name.slice(3) : NUMBER_CYCLE[(l - 1) % 3]
         levels += `<text:list-level-style-number text:level="${l}" style:num-suffix="." style:num-format="${fmt}">${pos}</text:list-level-style-number>`
       } else {
         const kind = name.slice(3)
-        const ch = kind === 'task' ? ' ' : BULLETS[kind]?.[(l - 1) % 3] || '•'
+        const ch = kind === 'task' ? ' ' : this.symbols.get(kind) || BULLETS[kind]?.[(l - 1) % 3] || '•'
         levels += `<text:list-level-style-bullet text:level="${l}" text:bullet-char="${ch}">${pos}</text:list-level-style-bullet>`
       }
     }
@@ -273,7 +351,7 @@ class OdtWriter {
         const bottom = side(g.r + g.rs >= nrows, mode === 'horizontal')
         const left = mode === 'horizontal' ? 'none' : side(g.c === 0, false)
         const right = mode === 'horizontal' ? 'none' : side(g.c + g.cs >= ncols, false)
-        const bg = hex6(g.cell.attrs?.background) || (g.cell.type === 'tableHeader' ? 'f2f2f2' : undefined)
+        const bg = hex6(g.cell.attrs?.background) || styleFill(n, g.cell.type === 'tableHeader', g.r - nHeader)
         const va = g.cell.attrs?.verticalAlign
         const props = `<style:table-cell-properties fo:padding="0.1cm" fo:border-top="${top}" fo:border-bottom="${bottom}" fo:border-left="${left}" fo:border-right="${right}"`
           + (bg ? ` fo:background-color="#${bg}"` : '') + (va === 'middle' || va === 'bottom' ? ` style:vertical-align="${va}"` : '') + '/>'
@@ -308,6 +386,25 @@ class OdtWriter {
       case 'image': return this.p({ type: 'paragraph', attrs: { textAlign: n.attrs?.align }, content: [n] })
       case 'mathBlock': return `<text:p text:style-name="${this.paraStyle({ type: 'paragraph', attrs: { textAlign: 'center' } }, 'Standard')}">${this.formula(n.attrs?.latex || '', true)}</text:p>`
       case 'table': return this.table(n)
+      case 'columns': {
+        const name = `Sect${++this.sections}`
+        const style = this.style('section', 'Sect', `<style:section-properties><style:columns fo:column-count="${n.attrs?.count || 2}" fo:column-gap="0.75cm">${n.attrs?.rule ? '<style:column-sep style:width="0.02cm" style:color="#999999" style:height="100%"/>' : ''}</style:columns></style:section-properties>`)
+        return `<text:section text:style-name="${style}" text:name="${name}">${(n.content || []).map((c) => this.block(c)).join('')}</text:section>`
+      }
+      case 'textBox': {
+        const a = n.attrs || {}
+        const box = `fo:border="0.75pt solid ${a.border || '#7f7f7f'}" fo:padding="0.2cm" fo:background-color="${a.fill || '#ffffff'}"`
+        return (n.content || []).map((c, i, all) => {
+          const sides = all.length === 1 ? box : box.replace('fo:border=', i === 0 ? 'fo:border-bottom="none" fo:border=' : i === all.length - 1 ? 'fo:border-top="none" fo:border=' : 'fo:border-top="none" fo:border-bottom="none" fo:border=')
+          return c.type === 'paragraph' ? this.p(c, 'Standard', '', sides) : this.block(c)
+        }).join('')
+      }
+      case 'media': {
+        const a = n.attrs || {}
+        const label = `${a.kind === 'audio' ? '🔊' : '▶'} ${a.title || (String(a.src).startsWith('data:') ? `Embedded ${a.kind}` : a.src)}`
+        const inner = /^https?:/.test(a.src) ? `<text:a xlink:type="simple" xlink:href="${esc(a.src)}">${odfText(label)}</text:a>` : odfText(label)
+        return `<text:p text:style-name="${this.paraStyle({ type: 'paragraph', attrs: { textAlign: 'center' } }, 'Standard')}">${inner}</text:p>`
+      }
       case 'tableOfContents': {
         const items = headingsOf(this.doc)
         return `<text:p text:style-name="Contents_20_Heading">Contents</text:p>`
@@ -317,6 +414,8 @@ class OdtWriter {
     }
   }
 }
+
+const shapeKey = (n: JSONContent) => `shape:${JSON.stringify(n.attrs)}`
 
 function hfContent(hf: HeaderFooter, title: string) {
   let out = ''
@@ -337,11 +436,11 @@ function hfContent(hf: HeaderFooter, title: string) {
 
 function stylesXml(page: PageSetup, title: string) {
   const d = pageDims(page)
-  const m = `${page.marginCm}cm`
+  const mg = marginsOf(page)
   const hfProps = (k: 'header' | 'footer') =>
     `<style:${k}-style><style:header-footer-properties fo:min-height="0cm" ${k === 'header' ? 'fo:margin-bottom' : 'fo:margin-top'}="0.4cm"/></style:${k}-style>`
   const layout = (name: string, withHF: boolean) =>
-    `<style:page-layout style:name="${name}"><style:page-layout-properties fo:page-width="${d.w / 10}cm" fo:page-height="${d.h / 10}cm" style:print-orientation="${page.landscape ? 'landscape' : 'portrait'}" fo:margin-top="${withHF && page.header.text ? page.marginCm / 2 + 'cm' : m}" fo:margin-bottom="${withHF && page.footer.text ? page.marginCm / 2 + 'cm' : m}" fo:margin-left="${m}" fo:margin-right="${m}"/>`
+    `<style:page-layout style:name="${name}"><style:page-layout-properties fo:page-width="${d.w / 10}cm" fo:page-height="${d.h / 10}cm" style:print-orientation="${page.landscape ? 'landscape' : 'portrait'}" fo:margin-top="${withHF && page.header.text ? mg.top / 2 : mg.top}cm" fo:margin-bottom="${withHF && page.footer.text ? mg.bottom / 2 : mg.bottom}cm" fo:margin-left="${mg.left}cm" fo:margin-right="${mg.right}cm"${page.pageColor ? ` fo:background-color="${page.pageColor}"` : ''}${page.pageBorder ? ` fo:border="${page.pageBorder.width}pt ${page.pageBorder.style === 'dashed' || page.pageBorder.style === 'dotted' ? page.pageBorder.style : page.pageBorder.style} ${page.pageBorder.color}" fo:padding="0.5cm"` : ''}/>`
     + (withHF ? hfProps('header') + hfProps('footer') : '') + '</style:page-layout>'
   const heading = (l: number, size: number, extra = '') =>
     `<style:style style:name="Heading_20_${l}" style:display-name="Heading ${l}" style:family="paragraph" style:parent-style-name="Heading" style:next-style-name="Standard" style:default-outline-level="${l}" style:class="text"><style:paragraph-properties fo:margin-top="${[0, 18, 14, 12, 10][l]}pt" fo:margin-bottom="${[0, 6, 5, 4, 4][l]}pt" fo:keep-with-next="always"/><style:text-properties fo:font-size="${size}pt" fo:font-weight="bold"${extra}/></style:style>`
@@ -373,8 +472,10 @@ ${heading(1, 20)}${heading(2, 16)}${heading(3, 13)}${heading(4, 11, ' fo:font-st
 </office:document-styles>`
 }
 
-export async function exportOdt(doc: JSONContent, page: PageSetup, title: string, comments: Comments = {}): Promise<string> {
+export async function exportOdt(doc: JSONContent, page: PageSetup, title: string, comments: Comments = {}, docStyles: StyleSheet = {}): Promise<string> {
   const w = new OdtWriter(doc, comments)
+  w.styles = allStyles(docStyles)
+  w.modified = new Set(Object.keys(docStyles))
   await w.preload(doc)
   w.firstMaster = page.differentFirst && !!(page.header.text || page.footer.text)
   let body = (doc.content || []).map((n) => w.block(n)).join('')

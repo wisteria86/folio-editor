@@ -38,7 +38,7 @@ ${body}
 </body>
 </html>`
 
-export async function exportEpub(bodyHtml: string, title: string, author: string): Promise<string> {
+export async function exportEpub(bodyHtml: string, title: string, author: string, extraCss = ''): Promise<string> {
   const doc = new DOMParser().parseFromString(`<body>${bodyHtml}</body>`, 'text/html')
   // The e-book reader builds its own contents list.
   doc.body.querySelectorAll('div[data-toc]').forEach((n) => n.remove())
@@ -60,7 +60,7 @@ export async function exportEpub(bodyHtml: string, title: string, author: string
   add('mimetype', 'application/epub+zip', { compression: 'STORE' })
   add('META-INF/container.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`)
-  add('OEBPS/style.css', CSS)
+  add('OEBPS/style.css', CSS + '\n' + extraCss)
 
   const images: { href: string; mime: string }[] = []
   const imageByData = new Map<string, string>()

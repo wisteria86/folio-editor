@@ -13,6 +13,9 @@ import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
 import { Placeholder, CharacterCount } from '@tiptap/extensions'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { TextEffects } from './textfx'
+import { BLOCK_EXTENSIONS } from './blocks'
+import { ListFormat } from './lists'
 
 declare module '@tiptap/react' {
   interface Commands<ReturnType> {
@@ -126,6 +129,9 @@ export function buildExtensions() {
     ...COMMENT_EXTENSIONS(),
     ...MATH_EXTENSIONS(),
     ...TRACK_EXTENSIONS(),
+    TextEffects,
+    ...BLOCK_EXTENSIONS(),
+    ListFormat,
     Pagination,
     Subscript,
     Superscript,
