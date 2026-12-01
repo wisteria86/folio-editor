@@ -36,13 +36,15 @@ interface Ctx {
   zip: JSZip
   theme: Theme
   clrMap: Record<string, string>
+  /** Set while reading a second master that has its own theme: scheme colours and fonts resolve to fixed values. */
+  alt?: { colors: ThemeColors; fonts: { major: string; minor: string } }
   warnings: Set<string>
   media: Map<string, string>
 }
 
 interface PhInfo { xfrm: Xfrm | null; lstStyle: X | null; bodyPr: X | null; spPr: X | null; type: string; idx: string | null }
 interface Part { path: string; doc: Document; rels: Map<string, Rel> }
-interface Master extends Part { ph: PhInfo[]; txStyles: { title: X | null; body: X | null; other: X | null }; bg: Fill | null; deco: El[] }
+interface Master extends Part { clrMap: Record<string, string>; alt?: Ctx['alt']; ph: PhInfo[]; txStyles: { title: X | null; body: X | null; other: X | null }; bg: Fill | null; deco: El[] }
 interface Layout extends Part { ph: PhInfo[]; type: string; name: string; bg: Fill | null; master: Master; deco: El[]; showMasterSp: boolean }
 
 interface Xfrm { x: number; y: number; w: number; h: number; rot: number; flipH: boolean; flipV: boolean }
@@ -92,6 +94,8 @@ function readColor(e: X | null, ctx: Ctx, ph?: Color): Color | null {
       let v = attr(c, 'val') || 'tx1'
       if (v === 'phClr') return ph ? ph + modStr : null
       if (ctx.clrMap[v]) v = ctx.clrMap[v]
+      const hex = ctx.alt?.colors[v as keyof ThemeColors]
+      if (hex) return applyMods(hex, mods)
       return v + modStr
     }
     default: return null
@@ -154,7 +158,13 @@ function levelProps(chain: X[], lvl: number): X[] {
 const pick = <T,>(list: (X | null)[], fn: (e: X) => T | null | undefined): T | null => { for (const e of list) { if (!e) continue; const v = fn(e); if (v != null) return v } return null }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const fontName = (tf: string | null) => !tf ? null : tf.startsWith('+mj') ? '+mj' : tf.startsWith('+mn') ? '+mn' : tf
+const SLIDENUM = '\u2063#\u2063'
+const fontName = (tf: string | null, ctx?: Ctx) => {
+  if (!tf) return null
+  const k = tf.startsWith('+mj') ? 'major' : tf.startsWith('+mn') ? 'minor' : null
+  if (!k) return tf
+  return ctx?.alt ? ctx.alt.fonts[k] : k === 'major' ? '+mj' : '+mn'
+}
 
 interface Para { lvl: number; html: string; bullet: 'none' | 'char' | 'num'; numType?: string; startAt?: number; style: string }
 
@@ -174,13 +184,18 @@ function readParagraphs(txBody: X, tctx: TextCtx, ctx: Ctx, part: Part, base: Te
     const styles: string[] = []
     const a = algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : algn === 'l' ? 'left' : null
     if (a && a !== (base.align || 'left')) styles.push(`text-align: ${a}`)
+    // Unbulleted paragraphs keep their left margin (sub-levels without bullets, quotes, captions).
+    const marL = pick(lp, (e) => attr(e, 'marL'))
+    if (bullet === 'none' && marL && num(marL) > 0 && a !== 'center') styles.push(`margin-left: ${Math.round(px(marL))}px`)
     if (lnPct && Math.abs(num(lnPct) / 100000 - (base.lineSpacing || 1)) > 0.01) styles.push(`line-height: ${+(num(lnPct) / 100000 * 1.2).toFixed(2)}`)
     if (spcBef && out.length && num(spcBef) / 100 > 14) styles.push(`margin-top: ${num(spcBef) / 100}pt`)
     let html = ''
     for (const r of kids(p)) {
       if (r.localName === 'br') { html += '<br>'; continue }
       if (r.localName !== 'r' && r.localName !== 'fld') continue
-      const text = kid(r, 't')?.textContent || ''
+      // A slide-number field shows the number of the slide it lands on; it is filled in per slide below.
+      const slideNum = r.localName === 'fld' && attr(r, 'type') === 'slidenum'
+      const text = slideNum ? SLIDENUM : kid(r, 't')?.textContent || ''
       if (!text) continue
       const rPr = kid(r, 'rPr')
       const rp = [rPr, ...defR]
@@ -197,7 +212,7 @@ function readParagraphs(txBody: X, tctx: TextCtx, ctx: Ctx, part: Part, base: Te
       if (deco) css.push(`text-decoration: ${deco}`)
       const col = pick(rp, (e) => { const f = kid(e, 'solidFill'); return f ? readColor(f, ctx) : null })
       if (col && col !== base.color) css.push(`color: ${col.startsWith('#') ? col : `var(--t-${col.split('/')[0]})`}`)
-      const font = pick(rp, (e) => fontName(attr(kid(e, 'latin'), 'typeface')))
+      const font = pick(rp, (e) => fontName(attr(kid(e, 'latin'), 'typeface'), ctx))
       if (font && font !== base.family) css.push(`font-family: ${font === '+mj' ? 'var(--t-major)' : font === '+mn' ? 'var(--t-minor)' : `"${font}"`}`)
       const baseline = num(pick(rp, (e) => attr(e, 'baseline')))
       const hl = pick(rp, (e) => { const h = kid(e, 'highlight'); return h ? readColor(h, ctx) : null })
@@ -283,7 +298,7 @@ function phInfo(sp: X): PhInfo | null {
 }
 
 function findPh(list: PhInfo[], type: string, idx: string | null): PhInfo | null {
-  const norm = (t: string) => (t === 'ctrTitle' ? 'title' : t === 'subTitle' || t === 'obj' ? 'body' : t)
+  const norm = (t: string) => (t === 'ctrTitle' ? 'title' : ['subTitle', 'obj', 'pic', 'tbl', 'chart', 'dgm', 'media', 'clipArt'].includes(t) ? 'body' : t)
   if (idx != null && idx !== '0') { const m = list.find((p) => p.idx === idx); if (m) return m }
   return list.find((p) => p.type === type) || list.find((p) => norm(p.type) === norm(type)) || null
 }
@@ -321,7 +336,8 @@ interface SlideCtx { ctx: Ctx; part: Part; layout: Layout | null; master: Master
 
 function phTextChain(sc: SlideCtx, type: string, idx: string | null, own: X | null) {
   const lph = sc.layout ? findPh(sc.layout.ph, type, idx) : null
-  const mph = findPh(sc.master.ph, type, lph?.idx ?? idx)
+  // Layouts inherit from the master by type, not by index: index 2 on the master is often the date.
+  const mph = findPh(sc.master.ph, lph?.type || type, null)
   const isTitle = type === 'title' || type === 'ctrTitle'
   const tx = isTitle ? sc.master.txStyles.title : ['body', 'subTitle', 'obj', 'tx'].includes(type) || (type === 'obj') ? sc.master.txStyles.body : sc.master.txStyles.other
   const chain = [own, lph?.lstStyle, mph?.lstStyle, tx].filter(Boolean) as X[]
@@ -355,7 +371,7 @@ function textFrom(sp: X, sc: SlideCtx, phType: string | null, phIdx: string | nu
   const prDef = lvl0.map((l) => kid(l, 'defRPr'))
   const size = num(pick(prDef, (e) => attr(e, 'sz')), 1800) / 100
   const color = pick(prDef, (e) => { const f = kid(e, 'solidFill'); return f ? readColor(f, sc.ctx) : null }) || fontRefColor || 'tx1'
-  const family = pick(prDef, (e) => fontName(attr(kid(e, 'latin'), 'typeface'))) || (phType === 'title' || phType === 'ctrTitle' ? '+mj' : '+mn')
+  const family = pick(prDef, (e) => fontName(attr(kid(e, 'latin'), 'typeface'), sc.ctx)) || fontName(phType === 'title' || phType === 'ctrTitle' ? '+mj' : '+mn', sc.ctx)!
   const b = pick(prDef, (e) => attr(e, 'b'))
   const i = pick(prDef, (e) => attr(e, 'i'))
   const algn = pick([kid(firstP, 'pPr'), ...lvl0], (e) => attr(e, 'algn'))
@@ -401,7 +417,7 @@ function readShape(sp: X, sc: SlideCtx, out: El[]) {
   let xf = readXfrm(kid(spPr, 'xfrm'))
   if (!xf && ph) {
     const l = sc.layout ? findPh(sc.layout.ph, ph.type, ph.idx) : null
-    xf = l?.xfrm || findPh(sc.master.ph, ph.type, l?.idx ?? ph.idx)?.xfrm || null
+    xf = l?.xfrm || findPh(sc.master.ph, l?.type || ph.type, null)?.xfrm || null
   }
   if (!xf) return
   xf = mapThroughGroups(xf, sc.groups)
@@ -445,7 +461,7 @@ function readPic(pic: X, sc: SlideCtx, out: El[]) {
   const spPr = kid(pic, 'spPr')
   let xf = readXfrm(kid(spPr, 'xfrm'))
   const ph = phInfo(pic)
-  if (!xf && ph) xf = (sc.layout ? findPh(sc.layout.ph, ph.type, ph.idx)?.xfrm : null) || findPh(sc.master.ph, ph.type, ph.idx)?.xfrm || null
+  if (!xf && ph) xf = (sc.layout ? findPh(sc.layout.ph, ph.type, ph.idx)?.xfrm : null) || findPh(sc.master.ph, ph.type, null)?.xfrm || null
   if (!xf) return
   if (first(nv, 'videoFile') || first(nv, 'audioFile') || first(nv, 'media')) sc.ctx.warnings.add('Videos and sounds come in as their preview picture.')
   xf = mapThroughGroups(xf, sc.groups)
@@ -468,6 +484,9 @@ function readPic(pic: X, sc: SlideCtx, out: El[]) {
   }
   const alpha = first(blip, 'alphaModFix')
   if (alpha) el.opacity = num(attr(alpha, 'amt'), 100000) / 100000
+  if (first(blip, 'grayscl')) el.gray = true
+  const lum = first(blip, 'lum')
+  if (lum) { const b = num(attr(lum, 'bright')) / 100000, c = num(attr(lum, 'contrast')) / 100000; if (b) el.bright = b; if (c) el.contrast = c }
   if (ph) el.ph = { type: 'pic', idx: ph.idx ? +ph.idx : undefined }
   out.push(el)
 }
@@ -743,16 +762,28 @@ export async function importPptx(bytes: Uint8Array): Promise<PptxResult> {
   const masters = new Map<string, Master>()
   const layouts = new Map<string, Layout>()
 
+  let primary: { theme: string; clrMap: string } | null = null
+  const useMaster = (m: Master) => { ctx.clrMap = m.clrMap; ctx.alt = m.alt }
   async function loadMaster(p: string): Promise<Master> {
     if (masters.has(p)) return masters.get(p)!
     const part = (await readPart(zip, p))!
     const themeRel = relOfType(part, 'theme')
-    if (!ctx.theme && themeRel) ctx.theme = await readTheme(zip, themeRel.target)
+    const clrMap: Record<string, string> = {}
     const cm = first(part.doc, 'clrMap')
-    if (cm) for (const a of Array.from(cm.attributes)) ctx.clrMap[a.name] = a.value
+    if (cm) for (const a of Array.from(cm.attributes)) clrMap[a.name] = a.value
+    let alt: Ctx['alt']
+    if (!ctx.theme) {
+      if (themeRel) ctx.theme = await readTheme(zip, themeRel.target)
+      primary = { theme: themeRel?.target || '', clrMap: JSON.stringify(clrMap) }
+    } else if (primary && (themeRel?.target !== primary.theme || JSON.stringify(clrMap) !== primary.clrMap)) {
+      // A second master with its own theme (common when slides were pasted in from another deck).
+      const t = themeRel && themeRel.target !== primary.theme ? await readTheme(zip, themeRel.target) : ctx.theme
+      alt = { colors: t.colors, fonts: t.fonts }
+    }
+    ctx.clrMap = clrMap; ctx.alt = alt
     const ph = desc(first(part.doc, 'spTree'), 'sp').map(phInfo).filter(Boolean) as PhInfo[]
     const tx = first(part.doc, 'txStyles')
-    const m: Master = { ...part, ph, txStyles: { title: kid(tx, 'titleStyle'), body: kid(tx, 'bodyStyle'), other: kid(tx, 'otherStyle') }, bg: null, deco: [] }
+    const m: Master = { ...part, clrMap, alt, ph, txStyles: { title: kid(tx, 'titleStyle'), body: kid(tx, 'bodyStyle'), other: kid(tx, 'otherStyle') }, bg: null, deco: [] }
     m.bg = readBg(part.doc, ctx, part)
     await readTree(first(part.doc, 'spTree'), { ctx, part, layout: null, master: m, groups: [], footer: undefined, isMaster: true }, m.deco)
     masters.set(p, m)
@@ -762,6 +793,7 @@ export async function importPptx(bytes: Uint8Array): Promise<PptxResult> {
     if (layouts.has(p)) return layouts.get(p)!
     const part = (await readPart(zip, p))!
     const master = await loadMaster(relOfType(part, 'slideMaster')!.target)
+    useMaster(master)
     const root = part.doc.documentElement
     const l: Layout = {
       ...part, master, type: attr(root, 'type') || 'cust', name: attr(first(part.doc, 'cSld'), 'name') || '',
@@ -787,6 +819,7 @@ export async function importPptx(bytes: Uint8Array): Promise<PptxResult> {
     const layout = lrel ? await loadLayout(lrel.target) : null
     const master = layout?.master || firstMaster
     if (!master) continue
+    useMaster(master)
     const elements: El[] = []
     const showMaster = part.doc.documentElement.getAttribute('showMasterSp') !== '0'
     // Pictures and shapes on the layout and master show on the slide; they come in locked at the back.
@@ -797,6 +830,7 @@ export async function importPptx(bytes: Uint8Array): Promise<PptxResult> {
     const before = elements.length
     const tree = first(part.doc, 'spTree')
     await readTree(tree, sc, elements)
+    for (const e of elements) if (e.type === 'shape' && e.html.includes(SLIDENUM)) e.html = e.html.split(SLIDENUM).join(String(slides.length + 1))
     const spIdMap = new Map<string, string>()
     const ids = collectIds(tree)
     elements.slice(before).forEach((e, i) => { if (ids[i]) spIdMap.set(ids[i], e.id) })
@@ -807,7 +841,8 @@ export async function importPptx(bytes: Uint8Array): Promise<PptxResult> {
       const body = np && desc(np.doc, 'sp').find((s) => { const ph = first(s, 'ph'); return attr(ph, 'type') === 'body' || (ph && !attr(ph, 'type') && attr(ph, 'idx') === '1') })
       if (body) notes = kids(kid(body, 'txBody'), 'p').map((p) => desc(p, 't').map((t) => t.textContent).join('')).join('\n').trim()
     }
-    const bg = readBg(part.doc, ctx, part) || layout?.bg || null
+    // A master without a background of its own is white, not the first master's background.
+    const bg = readBg(part.doc, ctx, part) || layout?.bg || master.bg || (master !== firstMaster ? { type: 'solid', color: '#ffffff' } as Fill : null)
     slides.push({
       id: newId('s'), layout: LAYOUT_MAP[layout?.type || ''] || 'content', elements, notes,
       background: bg, transition: readTransition(part.doc), anims: readTiming(part.doc, spIdMap),

@@ -328,7 +328,7 @@ function picXml(el: ImageEl, id: number, o: Out, rels: Rels): string {
   const src = c ? `<a:srcRect${c.l ? ` l="${Math.round(c.l * 100000)}"` : ''}${c.t ? ` t="${Math.round(c.t * 100000)}"` : ''}${c.r ? ` r="${Math.round(c.r * 100000)}"` : ''}${c.b ? ` b="${Math.round(c.b * 100000)}"` : ''}/>` : ''
   const alpha = el.opacity != null && el.opacity < 1 ? `<a:alphaModFix amt="${Math.round(el.opacity * 100000)}"/>` : ''
   return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${x(el.name || `Picture ${id}`)}" descr="${x(el.alt || '')}"${el.hidden ? ' hidden="1"' : ''}/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr>${el.ph ? phXml(el) : ''}</p:nvPr></p:nvPicPr>` +
-    `<p:blipFill><a:blip r:embed="${rid}">${alpha}</a:blip>${src}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+    `<p:blipFill><a:blip r:embed="${rid}">${alpha}${el.gray ? '<a:grayscl/>' : ''}${el.bright || el.contrast ? `<a:lum bright="${Math.round((el.bright || 0) * 100000)}" contrast="${Math.round((el.contrast || 0) * 100000)}"/>` : ''}</a:blip>${src}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
     `<p:spPr>${xfrmXml(el)}<a:prstGeom prst="${el.geom || 'rect'}"><a:avLst/></a:prstGeom>${el.line ? lineXml(el.line) : ''}${el.shadow ? SHADOW : ''}</p:spPr></p:pic>`
 }
 

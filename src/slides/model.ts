@@ -74,6 +74,10 @@ export interface ImageEl extends Base {
   shadow?: boolean
   alt?: string
   ph?: Placeholder
+  /** Picture colour effects from PowerPoint. */
+  gray?: boolean
+  bright?: number // -1..1
+  contrast?: number // -1..1
 }
 
 export interface Cell { html: string; fill?: Color | null; colSpan?: number; rowSpan?: number; merged?: boolean; anchor?: 't' | 'ctr' | 'b' }

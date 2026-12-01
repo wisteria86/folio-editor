@@ -114,7 +114,8 @@ function ShapeView({ el, theme, mode, editing, onInput, onHeight, layout, bodyRe
   const line = el.line
   const lineCol = line ? resolveColor(line.color, theme) : 'none'
   const isLine = el.connector || isLineGeom(el.geom)
-  const d = el.custom ? el.custom.d : shapePath(el.geom, Math.max(1, el.w), Math.max(1, el.h), el.adj)
+  // Lines keep their true size: a flat line has a height of 0 and must stay flat.
+  const d = el.custom ? el.custom.d : isLine ? shapePath(el.geom, el.w, el.h, el.adj) : shapePath(el.geom, Math.max(1, el.w), Math.max(1, el.h), el.adj)
   const sw = line ? Math.max(0.75, line.width * 1.333) : 0
   const flip = `${el.flipH ? 'scaleX(-1)' : ''} ${el.flipV ? 'scaleY(-1)' : ''}`.trim()
   const plainRect = (el.geom === 'rect' || el.geom === 'flowChartProcess') && !el.custom
@@ -129,7 +130,7 @@ function ShapeView({ el, theme, mode, editing, onInput, onHeight, layout, bodyRe
         }} />
       )}
       {line && (
-        <svg className="geom-line" width={el.w} height={el.h} viewBox={`0 0 ${Math.max(1, el.w)} ${Math.max(1, el.h)}`} style={{ transform: flip || undefined }} overflow="visible">
+        <svg className="geom-line" width={Math.max(1, el.w)} height={Math.max(1, el.h)} viewBox={`0 0 ${Math.max(1, el.w)} ${Math.max(1, el.h)}`} style={{ transform: flip || undefined }} overflow="visible">
           {isLine && markers(el.id, line, lineCol)}
           <path d={el.custom ? scalePath(el.custom.d, el.w / (el.custom.pw || el.w), el.h / (el.custom.ph || el.h)) : d} fill="none" stroke={lineCol} strokeWidth={sw} strokeDasharray={dashArray(line)} strokeLinejoin="round" vectorEffect="non-scaling-stroke"
             markerStart={isLine && line.head && line.head !== 'none' ? `url(#${el.id}-head)` : undefined}
@@ -155,9 +156,10 @@ function ImageView({ el, theme }: { el: ImageEl; theme: Theme }) {
   const iw = el.w / Math.max(0.01, 1 - c.l - c.r), ih = el.h / Math.max(0.01, 1 - c.t - c.b)
   const clip = el.geom && el.geom !== 'rect' ? `path('${shapePath(el.geom, el.w, el.h)}')` : undefined
   const flip = `${el.flipH ? 'scaleX(-1)' : ''} ${el.flipV ? 'scaleY(-1)' : ''}`.trim()
+  const filter = [el.gray ? 'grayscale(1)' : '', el.bright ? `brightness(${1 + el.bright})` : '', el.contrast ? `contrast(${1 + el.contrast})` : ''].filter(Boolean).join(' ')
   return (
     <>
-      <div className="img-clip" style={{ clipPath: clip, transform: flip || undefined }}>
+      <div className="img-clip" style={{ clipPath: clip, transform: flip || undefined, filter: filter || undefined }}>
         <img src={el.src} alt={el.alt || ''} draggable={false} style={{ width: iw, height: ih, left: -c.l * iw, top: -c.t * ih }} />
       </div>
       {el.line && <div className="img-line" style={{ border: `${Math.max(0.75, el.line.width * 1.333)}px ${el.line.dash && el.line.dash !== 'solid' ? 'dashed' : 'solid'} ${resolveColor(el.line.color, theme)}`, borderRadius: el.geom === 'ellipse' ? '50%' : undefined }} />}
