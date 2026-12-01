@@ -26,5 +26,13 @@ contextBridge.exposeInMainWorld('folio', {
   saveVersion: (key, entry, data) => ipcRenderer.invoke('versions:save', key, entry, data),
   onMenu: (cb) => { const h = (_e, id) => cb(id); ipcRenderer.on('menu', h); return () => ipcRenderer.off('menu', h) },
   onOpenPath: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('open-path', h); return () => ipcRenderer.off('open-path', h) },
+  showDisplays: () => ipcRenderer.invoke('show:displays'),
+  showOpen: (deck, force) => ipcRenderer.invoke('show:open', deck, force),
+  showSend: (msg) => ipcRenderer.invoke('show:send', msg),
+  showClose: () => ipcRenderer.invoke('show:close'),
+  showReady: () => ipcRenderer.invoke('show:ready'),
+  showInput: (msg) => ipcRenderer.send('show:input', msg),
+  onShowMsg: (cb) => { const h = (_e, m) => cb(m); ipcRenderer.on('show:msg', h); return () => ipcRenderer.off('show:msg', h) },
+  onShowInput: (cb) => { const h = (_e, m) => cb(m); ipcRenderer.on('show:input', h); return () => ipcRenderer.off('show:input', h) },
   onBeforeClose: (cb) => { const h = () => cb(); ipcRenderer.on('app:before-close', h); return () => ipcRenderer.off('app:before-close', h) },
 })

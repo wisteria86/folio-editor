@@ -132,7 +132,7 @@ export function Ribbon(props: RibbonProps) {
 // Building blocks
 
 /** A toolbar button: an icon, and a text label when `label` is given. */
-function B({ title, on, disabled, onClick, icon, label }: {
+export function B({ title, on, disabled, onClick, icon, label }: {
   title: string; on?: boolean; disabled?: boolean; onClick: () => void; icon: React.ReactNode; label?: string
 }) {
   return (
@@ -143,10 +143,10 @@ function B({ title, on, disabled, onClick, icon, label }: {
 }
 
 /** A set of related buttons. Groups are separated by a thin line. */
-const G = ({ children, label }: { children: React.ReactNode; label?: string }) => <div className="rb-group" role="group" aria-label={label}>{children}</div>
+export const G = ({ children, label }: { children: React.ReactNode; label?: string }) => <div className="rb-group" role="group" aria-label={label}>{children}</div>
 
 /** A button that opens a dropdown. `children` gets a close function. With `split`, the main part runs `split` directly. */
-function Menu({ title, label, icon, children, split, on, width = 240 }: {
+export function Menu({ title, label, icon, children, split, on, width = 240 }: {
   title: string; label?: string; icon: React.ReactNode; on?: boolean; width?: number
   children: (close: () => void) => React.ReactNode; split?: () => void
 }) {
@@ -169,7 +169,7 @@ function Menu({ title, label, icon, children, split, on, width = 240 }: {
   )
 }
 
-function Item({ onClick, children, on, title, icon, hint }: { onClick: () => void; children: React.ReactNode; on?: boolean; title?: string; icon?: React.ReactNode; hint?: string }) {
+export function Item({ onClick, children, on, title, icon, hint }: { onClick: () => void; children: React.ReactNode; on?: boolean; title?: string; icon?: React.ReactNode; hint?: string }) {
   return (
     <button className={`rb-item ${on ? 'on' : ''}`} role="menuitem" title={title} onClick={onClick}>
       <span className="rb-item-ico">{icon ?? (on ? <Check /> : null)}</span>
@@ -178,10 +178,10 @@ function Item({ onClick, children, on, title, icon, hint }: { onClick: () => voi
     </button>
   )
 }
-const MenuSep = () => <div className="rb-menu-sep" />
-const MenuLabel = ({ children }: { children: React.ReactNode }) => <div className="rb-menu-label">{children}</div>
+export const MenuSep = () => <div className="rb-menu-sep" />
+export const MenuLabel = ({ children }: { children: React.ReactNode }) => <div className="rb-menu-label">{children}</div>
 
-function NumField({ label, value, onCommit, step = 1, unit, width = 54, icon }: { label: string; value: number | null | undefined; onCommit: (v: number | null) => void; step?: number; unit?: string; width?: number; icon?: React.ReactNode }) {
+export function NumField({ label, value, onCommit, step = 1, unit, width = 54, icon }: { label: string; value: number | null | undefined; onCommit: (v: number | null) => void; step?: number; unit?: string; width?: number; icon?: React.ReactNode }) {
   const [v, setV] = useState(value == null ? '' : String(value))
   useEffect(() => { setV(value == null ? '' : String(value)) }, [value])
   const commit = () => { const n = v === '' ? null : parseFloat(v); if (n !== value && (n == null || !Number.isNaN(n))) onCommit(n) }
@@ -454,7 +454,7 @@ function CustomBullet({ onPick }: { onPick: (s: string) => void }) {
 // ---------------------------------------------------------------------------
 // Insert
 
-function TableGrid({ onPick }: { onPick: (r: number, c: number) => void }) {
+export function TableGrid({ onPick }: { onPick: (r: number, c: number) => void }) {
   const [h, setH] = useState({ r: 0, c: 0 })
   return (
     <div className="rb-grid" onMouseLeave={() => setH({ r: 0, c: 0 })}>

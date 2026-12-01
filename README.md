@@ -1,6 +1,6 @@
 # Folio
 
-A calm, offline word processor for your own computer. Opens and saves Word (.docx), OpenDocument (.odt) and Rich Text (.rtf) files, and exports to PDF, HTML, Markdown and plain text. There are no accounts and no cloud, and nothing leaves your machine.
+A calm, offline word processor and presentation editor for your own computer. Opens and saves Word (.docx), PowerPoint (.pptx), OpenDocument (.odt) and Rich Text (.rtf) files, and exports to PDF, HTML, Markdown and plain text. There are no accounts and no cloud, and nothing leaves your machine.
 
 ## Features
 
@@ -25,6 +25,17 @@ A calm, offline word processor for your own computer. Opens and saves Word (.doc
 - **Headers and footers:** with `{page}`, `{pages}`, `{title}` and `{date}`, optionally hidden on the first page. Page numbers are real in PDF, print and Word.
 - **Footnotes:** `Ctrl+Alt+F` inserts one, and you type the note right under the text. They renumber themselves, and they are real footnotes in Word files.
 - **Also:** an automatic table of contents, a symbol picker, image resizing and alignment with alt text, Legal paper size, find and replace (with regex), focus mode, dark theme, zoom, spell check with right-click suggestions, drag-and-drop for images and documents, and clean paste (pasted text takes your document's style; there's a toggle to keep the source formatting).
+
+### New in 1.3: presentations
+
+- **Open, edit and save PowerPoint files.** Folio opens .pptx (and .ppsx/.potx) with their themes, layouts, placeholders, text formatting, bullets and numbering, shapes, pictures (with cropping), tables, charts, SmartArt (as shapes), speaker notes, slide backgrounds, transitions and animations, and saves them back as .pptx. `File › New presentation` (or `Ctrl+N › New presentation…`) starts one from ten built-in themes.
+- **A PowerPoint-style ribbon:** Home, Insert, Design, Transitions, Animations, Slide Show and View, plus Shape, Picture, Table and Chart tabs when you select one.
+- **Slides:** thumbnails you can drag to reorder (or multi-select with Ctrl/Shift), 12 layouts, duplicate, hide, reset, a slide sorter, and speaker notes under the slide.
+- **Objects:** text boxes, 40 shapes and lines with arrowheads, pictures, tables (merge and split, styles, banded rows), charts (column, bar, line, area, pie, doughnut, scatter) with a data sheet. Move with smart guides, resize, rotate, flip, align and distribute, order, nudge with the arrow keys, copy and paste between slides and presentations.
+- **Design:** themes, colour palettes, font pairs, slide size (16:9, 4:3 and more), backgrounds (colour, gradient, picture), header and footer with slide numbers and date, and a Format pane for exact fill, line, effects, size and position.
+- **Transitions and animations:** fade, push, wipe, split, cover, uncover, zoom, circle, dissolve and flip transitions with timing and auto-advance; entrance, emphasis and exit animations with an Animation pane to reorder, time and preview them.
+- **Slide Show:** full screen from the beginning (`F5`) or the current slide (`Shift+F5`), with a laser pointer (`L`), black/white screen (`B`/`W`), a slide grid (`G`), and typing a number then Enter to jump. **Presenter view** (`Alt+F5`) shows your notes, the next slide and a timer; with a second screen the audience sees the slides there.
+- **Export:** PDF (one slide per page, at the slide's size), notes pages as PDF, the current slide as a PNG picture, the outline as text, and print.
 
 ### New in 1.2
 
@@ -100,6 +111,19 @@ Other scripts:
 
 On a Mac, use ⌘ instead of Ctrl.
 
+In presentations:
+
+| Action | Shortcut |
+| --- | --- |
+| New slide / duplicate | Ctrl+M / Ctrl+D |
+| Slide show from start / from this slide | F5 / Shift+F5 |
+| Presenter view | Alt+F5 |
+| Edit the selected box | Enter or F2 (Esc to stop) |
+| Nudge / fine nudge | Arrow keys / Ctrl+arrow keys |
+| Bring forward / send backward | Ctrl+] / Ctrl+[ (add Shift for front/back) |
+| Bigger / smaller text | Ctrl+] / Ctrl+[ while typing |
+| Find and replace | Ctrl+H |
+
 ## How it's built
 
 - `electron/main.cjs`: the window, native menus, and all file access (open, save, PDF, recovery).
@@ -109,7 +133,10 @@ On a Mac, use ⌘ instead of Ctrl.
 - `src/lib/docxImport.ts` and `src/lib/docxExport.ts`: Word import and export.
 - `src/lib/odtImport.ts`, `odtExport.ts`, `rtfImport.ts`, `rtfExport.ts`: OpenDocument and Rich Text.
 - `src/lib/formats.ts`: .folio, HTML, Markdown and plain text.
+- `src/slides/`: presentation mode. `SlidesApp.tsx` is its shell, `Canvas.tsx` the slide being edited, `SlideRibbon.tsx` the ribbon, `Show.tsx` the slide show and presenter view, and `pptxImport.ts` / `pptxExport.ts` read and write PowerPoint files.
 
 ## Known limits
+
+In presentations, grouped shapes are ungrouped on open, SmartArt comes in as separate shapes, videos and sounds come in as their preview picture, EMF/WMF pictures show as blank boxes, and motion-path animations are left out. Other animation effects Folio doesn't have play as Fade (or Pulse for emphasis). The banner lists what changed when a file opens.
 
 Charts in Word files are left out, and the banner says so when a file opens. Watermarks are exported to Word and PDF only, drop caps don't carry into Word, and RTF files leave out shapes. Videos are links in Word, ODT and RTF.

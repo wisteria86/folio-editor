@@ -4,7 +4,8 @@ import { getHTMLFromFragment, getText, getTextSerializersFromSchema } from '@tip
 import { Node as PMNode } from '@tiptap/pm/model'
 import { buildExtensions } from './lib/extensions'
 import { COMMANDS, type AppActions, type ExportFormat } from './lib/commands'
-import { platform, desktop, base64ToBytes, modKey, type OpenedFile } from './lib/platform'
+import { platform, desktop, base64ToBytes, modKey, BINARY, PRESENTATION_EXTS, type OpenedFile } from './lib/platform'
+import type { SlidesStart } from './slides/SlidesApp'
 import { DEFAULT_PAGE, MM_TO_PX, fillTokens, marginsOf, normalizePage, pageDims, tokensToCssContent, type PageSetup } from './lib/page'
 import { importDocx } from './lib/docxImport'
 import { exportDocx } from './lib/docxExport'
@@ -72,7 +73,7 @@ a.xref { color: #1f5fbf; } table[data-table-align="center"] { margin-left: auto;
 body { tab-size: 1.27cm; }
 `
 
-export default function App() {
+export default function App({ initialFile, onPresentation }: { initialFile?: OpenedFile | null; onPresentation?: (s: SlidesStart) => void } = {}) {
   const [meta, setMeta] = useState<DocMeta>({ name: 'Untitled', path: null, format: null })
   const [dirty, setDirty] = useState(false)
   const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE)
@@ -163,7 +164,7 @@ export default function App() {
         const files = Array.from(event.dataTransfer?.files || [])
         if (!files.length) return false
         const imgs = files.filter((f) => f.type.startsWith('image/'))
-        const docs = files.filter((f) => /\.(docx|odt|pdf|rtf|folio|md|markdown|txt|html?)$/i.test(f.name))
+        const docs = files.filter((f) => /\.(docx|odt|pdf|pptx|ppsx|potx|pptm|rtf|folio|md|markdown|txt|html?)$/i.test(f.name))
         if (docs.length) { event.preventDefault(); void openFileRef.current?.(docs[0]); return true }
         if (!imgs.length) return false
         event.preventDefault()
@@ -303,6 +304,7 @@ export default function App() {
   const loadFile = useCallback(async (f: OpenedFile) => {
     try {
       setWarnings(null)
+      if (PRESENTATION_EXTS.has(f.ext.toLowerCase()) && onPresentation) { onPresentation({ file: f }); return }
       if (f.ext === 'docx') {
         const res = await importDocx(base64ToBytes(f.base64!))
         loadContent(res.html, { name: f.name, path: f.path || null, format: 'docx' }, res.page, res.comments, res.styles)
@@ -341,13 +343,13 @@ export default function App() {
       console.error(err)
       toast(`Couldn't open ${f.name}: ${(err as Error).message}`, 'error')
     }
-  }, [loadContent, toast, editor])
+  }, [loadContent, toast, editor, onPresentation])
 
   const openBrowserFile = useCallback(async (file: File) => {
     const ext = file.name.split('.').pop()!.toLowerCase()
     const path = (file as File & { path?: string }).path
     if (desktop && path) return loadFile(await desktop.openPath(path))
-    if (ext === 'docx' || ext === 'odt' || ext === 'pdf') {
+    if (BINARY.has(ext)) {
       const bytes = new Uint8Array(await file.arrayBuffer())
       let b64 = ''
       for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -535,6 +537,8 @@ export default function App() {
     if (!desktop) return
     const offMenu = desktop.onMenu((id) => {
       if (id === 'palette') setPalette(true)
+      else if (id === 'newPresentation') { if (confirmDiscard()) onPresentation?.({ chooser: true }) }
+      else if (id.startsWith('show:')) toast('Open or create a presentation to start a slide show.')
       else if (id === 'focus') actions.toggleFocus()
       else if (id === 'theme') actions.toggleTheme()
       else if (id === 'toolbar') actions.toggleToolbar()
@@ -548,12 +552,15 @@ export default function App() {
       if (r === 'save' && (await save(false))) await desktop!.confirmClose({ dirty: false, name: meta.name })
     })
     return () => { offMenu(); offOpen(); offClose() }
-  }, [actions, confirmDiscard, loadFile, dirty, meta.name, save])
+  }, [actions, confirmDiscard, loadFile, dirty, meta.name, save, onPresentation, toast])
 
   // ---- Startup: a file the OS asked us to open, or unsaved work to recover ----
   useEffect(() => {
     if (!editor) return
     void (async () => {
+      // Coming back from a presentation: open what was asked for, or offer a new document.
+      if (initialFile) { await loadFile(initialFile); return }
+      if (initialFile === null) { setTemplatesOpen(true); return }
       const pending = desktop ? await desktop.pendingOpen() : null
       if (pending) { await loadFile(pending); return }
       const snap = await platform.readRecovery()
@@ -613,6 +620,7 @@ export default function App() {
     id: `addon:${a.id}`, title: `${a.icon ? a.icon + ' ' : ''}${a.name}`, group: 'Insert' as const, keywords: `add-on addon ${a.description || ''}`, shortcut: a.shortcut,
     run: () => { void runAddon(a) },
   })).concat(([
+    { id: 'new-presentation', title: 'New presentation (slides)', group: 'File' as const, keywords: 'powerpoint pptx slides deck presentation slideshow', shortcut: undefined, run: () => { if (confirmDiscard()) onPresentation?.({ chooser: true }) } },
     { id: 'addons:manage', title: 'Manage add-ons', group: 'View' as const, keywords: 'addon plugin extension customize', shortcut: undefined, run: () => setDialog({ kind: 'addons' }) },
     { id: 'themes:app', title: 'App theme: create or switch', group: 'View' as const, keywords: 'theme colours look dark light customize', shortcut: undefined, run: () => setDialog({ kind: 'themes', tab: 'app' }) },
     { id: 'themes:doc', title: 'Document themes', group: 'Format' as const, keywords: 'theme fonts colours design', shortcut: undefined, run: () => setDialog({ kind: 'themes', tab: 'doc' }) },
@@ -621,7 +629,7 @@ export default function App() {
     { id: 'styles-manage', title: 'Manage styles', group: 'Format' as const, keywords: 'styles create modify', shortcut: undefined, run: () => setDialog({ kind: 'manageStyles' }) },
     { id: 'insert-video', title: 'Insert video', group: 'Insert' as const, keywords: 'video youtube vimeo media movie', shortcut: undefined, run: () => setDialog({ kind: 'media', mediaKind: 'video' }) },
     { id: 'insert-audio', title: 'Insert audio', group: 'Insert' as const, keywords: 'audio sound mp3 media', shortcut: undefined, run: () => setDialog({ kind: 'media', mediaKind: 'audio' }) },
-  ] as Command[])), [addons, runAddon])
+  ] as Command[])), [addons, runAddon, confirmDiscard, onPresentation])
 
   // Small requests from components that don't own dialogs.
   useEffect(() => {
@@ -647,6 +655,8 @@ export default function App() {
   const closeDialog = () => { setDialog(null); editor.commands.focus() }
 
   const restore = () => {
+    const saved = recovery!.doc as { deck?: SlidesStart['deck'] }
+    if (saved.deck && onPresentation) { setRecovery(null); onPresentation({ deck: saved.deck, name: recovery!.name, recovered: true }); return }
     const d = recovery!.doc as { content: object; page: PageSetup; comments?: Comments; styles?: StyleSheet }
     loadContent(d.content, { name: recovery!.name, path: null, format: null }, d.page, d.comments || {}, d.styles || {})
     setDirty(true)
@@ -795,6 +805,7 @@ export default function App() {
       {templatesOpen && (
         <TemplateDialog
           onClose={() => setTemplatesOpen(false)}
+          onPresentation={onPresentation ? () => { setTemplatesOpen(false); onPresentation({ chooser: true }) } : undefined}
           onPick={(t) => {
             setTemplatesOpen(false)
             loadContent(t.html, { name: t.id === 'blank' ? 'Untitled' : t.name, path: null, format: null }, t.page)

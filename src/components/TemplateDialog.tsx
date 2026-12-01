@@ -1,6 +1,6 @@
 import { TEMPLATES, type Template } from '../lib/templates'
 
-export function TemplateDialog({ onPick, onClose }: { onPick: (t: Template) => void; onClose: () => void }) {
+export function TemplateDialog({ onPick, onClose, onPresentation }: { onPick: (t: Template) => void; onClose: () => void; onPresentation?: () => void }) {
   const list = TEMPLATES()
   return (
     <div className="overlay" onMouseDown={onClose} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
@@ -18,6 +18,7 @@ export function TemplateDialog({ onPick, onClose }: { onPick: (t: Template) => v
           ))}
         </div>
         <div className="dialog-actions">
+          {onPresentation && <button onClick={onPresentation} title="Slides, like PowerPoint">New presentation…</button>}
           <span className="spacer" />
           <button onClick={onClose}>Cancel</button>
         </div>

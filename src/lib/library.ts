@@ -74,6 +74,13 @@ export async function extractText(f: OpenedFile): Promise<string> {
       const xml = await Promise.all(parts.map((k) => zip.file(k)!.async('string')))
       return xml.map((x) => stripXml(x, /<\/w:p>/g, /<w:tab\/>/g)).join('\n')
     }
+    if (f.ext === 'pptx' || f.ext === 'ppsx' || f.ext === 'potx' || f.ext === 'pptm') {
+      const zip = await JSZip.loadAsync(base64ToBytes(f.base64!))
+      const num = (k: string) => +(k.match(/(\d+)\.xml$/)?.[1] || 0)
+      const parts = Object.keys(zip.files).filter((k) => /^ppt\/(slides\/slide|notesSlides\/notesSlide)\d+\.xml$/.test(k)).sort((a, b) => (a.includes('notes') ? 1 : 0) - (b.includes('notes') ? 1 : 0) || num(a) - num(b))
+      const xml = await Promise.all(parts.map((k) => zip.file(k)!.async('string')))
+      return xml.map((x) => stripXml(x, /<\/a:p>/g, /<a:tab\/>/g)).join('\n')
+    }
     if (f.ext === 'odt') {
       const zip = await JSZip.loadAsync(base64ToBytes(f.base64!))
       const xml = await zip.file('content.xml')?.async('string')
