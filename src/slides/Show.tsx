@@ -1,5 +1,6 @@
 // Slide show: full-screen slides with transitions and click-by-click animations, a presenter view
 // (current and next slide, notes, timer), and the audience window used on a second screen.
+import { registerDeckFonts } from './fonts'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ChevronLeft, ChevronRight, Clock, Minus, MonitorUp, Pause, Play, Plus, RotateCcw, X, Pointer, Grid3x3 } from 'lucide-react'
 import type { Anim, Deck, Slide } from './model'
@@ -304,6 +305,7 @@ export function PresenterView({ deck, start, onExit, external, loop }: { deck: D
 export function AudienceWindow() {
   const [deck, setDeck] = useState<Deck | null>(null)
   const [st, setSt] = useState<ShowState | null>(null)
+  registerDeckFonts(deck)
   useEffect(() => {
     if (!desktop?.onShowMsg) return
     const off = desktop.onShowMsg((m: { type: string; deck?: Deck; state?: ShowState }) => {

@@ -1,5 +1,6 @@
 // Presentation mode: the PowerPoint-style editor shown when a .pptx is open or a new
 // presentation is started. It owns its own top bar, ribbon, panes, shortcuts and file handling.
+import { registerDeckFonts } from './fonts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -57,6 +58,7 @@ function pickFile(accept: string): Promise<File | null> {
 export default function SlidesApp({ start, onOpenDocument }: { start: SlidesStart; onOpenDocument: (f: OpenedFile | null) => void }) {
   const store = useDeck(start.deck || blankDeck())
   const { deck } = store
+  registerDeckFonts(deck)
   const [meta, setMeta] = useState<Meta>({ name: start.name || (start.deck ? 'Presentation' : 'Presentation'), path: null, format: null })
   const [dirty, setDirty] = useState(!!start.recovered)
   const [cur, setCurRaw] = useState(0)
@@ -83,7 +85,12 @@ export default function SlidesApp({ start, onOpenDocument }: { start: SlidesStar
   })
   const [side, setSide] = useState<View['side']>(null)
   const [sorter, setSorter] = useState(false)
-  const fonts = useFonts()
+  const sysFonts = useFonts()
+  // Fonts embedded in an opened PowerPoint file show in the font list too.
+  const fonts = useMemo(() => {
+    const extra = [...new Set((deck.fonts || []).map((f) => f.family))].filter((f) => !sysFonts.some((v) => v.label === f))
+    return extra.length ? [...sysFonts, ...extra.map((f) => ({ label: f, value: /\s/.test(f) ? `"${f}"` : f }))].sort((a, b) => a.label.localeCompare(b.label)) : sysFonts
+  }, [sysFonts, deck.fonts])
   const clip = useRef<{ els?: El[]; slides?: Slide[] } | null>(null)
   useEffect(() => { localStorage.setItem('folio-slides-view', JSON.stringify(panes)) }, [panes])
   useEffect(() => { localStorage.setItem('folio-notes-h', String(notesH)) }, [notesH])

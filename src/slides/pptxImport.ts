@@ -178,17 +178,27 @@ function readParagraphs(txBody: X, tctx: TextCtx, ctx: Ctx, part: Part, base: Te
     const buNone = pick(lp, (e) => kid(e, 'buNone') ? 'none' : kid(e, 'buChar') ? 'char' : kid(e, 'buAutoNum') ? 'num' : null)
     const bullet = (buNone || (tctx.bulletsByDefault ? 'char' : 'none')) as Para['bullet']
     const autoNum = pick(lp, (e) => kid(e, 'buAutoNum'))
-    const lnPct = pick(lp, (e) => attr(path(e, 'lnSpc', 'spcPct'), 'val'))
+    const lnSpc = pick(lp, (e) => kid(e, 'lnSpc'))
+    const lnPct = attr(kid(lnSpc, 'spcPct'), 'val')
+    const lnPts = attr(kid(lnSpc, 'spcPts'), 'val')
     const spcBef = pick(lp, (e) => attr(path(e, 'spcBef', 'spcPts'), 'val'))
     const defR = lp.map((e) => e && kid(e, 'defRPr'))
     const styles: string[] = []
     const a = algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : algn === 'l' ? 'left' : null
     if (a && a !== (base.align || 'left')) styles.push(`text-align: ${a}`)
+    // Bullet colour: an explicit buClr, or the text colour when every run in the paragraph shares one.
+    if (bullet !== 'none') {
+      const buClr = pick(lp, (e) => { const c = kid(e, 'buClr'); return c ? readColor(c, ctx) : null })
+      const cols = kids(p, 'r').map((r) => { const f = kid(kid(r, 'rPr'), 'solidFill'); return f ? readColor(f, ctx) : null })
+      const bc = buClr && cols.every((c) => c === buClr) ? buClr : !buClr && cols.length && cols.every((c) => c && c === cols[0]) ? cols[0] : null
+      if (bc && bc !== base.color) styles.push(`color: ${bc.startsWith('#') ? bc : `var(--t-${bc.split('/')[0]})`}`)
+    }
     // Unbulleted paragraphs keep their left margin (sub-levels without bullets, quotes, captions).
     const marL = pick(lp, (e) => attr(e, 'marL'))
     if (bullet === 'none' && marL && num(marL) > 0 && a !== 'center') styles.push(`margin-left: ${Math.round(px(marL))}px`)
     if (lnPct && Math.abs(num(lnPct) / 100000 - (base.lineSpacing || 1)) > 0.01) styles.push(`line-height: ${+(num(lnPct) / 100000 * 1.2).toFixed(2)}`)
-    if (spcBef && out.length && num(spcBef) / 100 > 14) styles.push(`margin-top: ${num(spcBef) / 100}pt`)
+    if (lnPts) styles.push(`line-height: ${num(lnPts) / 100}pt`)
+    if (spcBef && out.length && num(spcBef) > 0) styles.push(`margin-top: ${num(spcBef) / 100}pt`)
     let html = ''
     for (const r of kids(p)) {
       if (r.localName === 'br') { html += '<br>'; continue }
@@ -213,14 +223,20 @@ function readParagraphs(txBody: X, tctx: TextCtx, ctx: Ctx, part: Part, base: Te
       const col = pick(rp, (e) => { const f = kid(e, 'solidFill'); return f ? readColor(f, ctx) : null })
       if (col && col !== base.color) css.push(`color: ${col.startsWith('#') ? col : `var(--t-${col.split('/')[0]})`}`)
       const font = pick(rp, (e) => fontName(attr(kid(e, 'latin'), 'typeface'), ctx))
-      if (font && font !== base.family) css.push(`font-family: ${font === '+mj' ? 'var(--t-major)' : font === '+mn' ? 'var(--t-minor)' : `"${font}"`}`)
+      // Single quotes: this goes inside a double-quoted style attribute. Fixed-pitch fonts fall back to monospace.
+      const mono = font && (pick(rp, (e) => attr(kid(e, 'latin'), 'pitchFamily')) === '49' || /mono|courier|consolas/i.test(font))
+      if (font && font !== base.family) css.push(`font-family: ${font === '+mj' ? 'var(--t-major)' : font === '+mn' ? 'var(--t-minor)' : `'${font.replace(/'/g, '')}'${mono ? ', monospace' : ''}`}`)
       const baseline = num(pick(rp, (e) => attr(e, 'baseline')))
       const hl = pick(rp, (e) => { const h = kid(e, 'highlight'); return h ? readColor(h, ctx) : null })
       if (hl) css.push(`background-color: ${resolveColor(hl, ctx.theme)}`)
       const cap = pick(rp, (e) => attr(e, 'cap'))
       if (cap === 'all') css.push('text-transform: uppercase')
       if (cap === 'small') css.push('font-variant: small-caps')
-      let piece = esc(text)
+      const spc = num(pick(rp, (e) => attr(e, 'spc')))
+      if (spc) css.push(`letter-spacing: ${+(spc / 100).toFixed(2)}pt`)
+      // Keep runs of spaces and leading indents (code samples), which HTML would collapse.
+      let piece = esc(text).replace(/ {2}/g, ' \u00a0').replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0')
+      if (!html && piece.startsWith(' ')) piece = '\u00a0' + piece.slice(1)
       if (css.length) piece = `<span style="${css.join('; ')}">${piece}</span>`
       if (baseline > 0) piece = `<sup>${piece}</sup>`
       else if (baseline < 0) piece = `<sub>${piece}</sub>`
@@ -384,8 +400,15 @@ function textFrom(sp: X, sc: SlideCtx, phType: string | null, phIdx: string | nu
     ...readBodyPr(bodyPrs),
   }
   if (!txBody) return { html: '', text: base }
+  // "Shrink on overflow" with no stored scale means PowerPoint found the text fits. Our fallback fonts can
+  // measure a little larger, so don't let a free text box shrink itself on open; placeholders still do.
   const fontScale = pick(bodyPrs, (e) => attr(kid(e, 'normAutofit'), 'fontScale'))
-  void fontScale
+  if (base.autofit === 'shrink' && !phType && !fontScale) base.autofit = 'none'
+  // When every run sets the same size, make that the box's size, so bullets and new text match it.
+  const runs = desc(txBody, 'r').map((r) => attr(kid(r, 'rPr'), 'sz'))
+  if (runs.length && runs.every((v) => v && v === runs[0])) base.size = num(runs[0]) / 100
+  const faces = desc(txBody, 'r').map((r) => attr(kid(kid(r, 'rPr'), 'latin'), 'typeface'))
+  if (faces.length && faces.every((v) => v && v === faces[0])) base.family = fontName(faces[0], sc.ctx)!
   const paras = readParagraphs(txBody, { chain, defaults: { size, color, family }, bulletsByDefault, fontRefColor }, sc.ctx, sc.part, base)
   const hasText = paras.some((p) => p.html)
   return { html: hasText ? parasToHtml(paras) : '', text: base }
@@ -855,7 +878,17 @@ export async function importPptx(bytes: Uint8Array): Promise<PptxResult> {
   for (const s of slides) if (s.background && JSON.stringify(s.background) === themeBg) s.background = null
 
   const core = zip.file('docProps/core.xml') ? parseXml(await zip.file('docProps/core.xml')!.async('string')) : null
-  const deck: Deck = { w: W, h: H, theme: ctx.theme, slides, footer, title: first(core, 'title')?.textContent || undefined, author: first(core, 'creator')?.textContent || undefined }
+  const fonts: NonNullable<Deck['fonts']> = []
+  for (const ef of desc(first(pres.doc, 'embeddedFontLst'), 'embeddedFont')) {
+    const family = attr(kid(ef, 'font'), 'typeface')
+    if (!family) continue
+    for (const kind of ['regular', 'bold', 'italic', 'boldItalic'] as const) {
+      const id = rid(kid(ef, kind), 'id')
+      const f = id ? zip.file(pres.rels.get(id)?.target || '') : null
+      if (f) fonts.push({ family, kind, data: await f.async('base64') })
+    }
+  }
+  const deck: Deck = { w: W, h: H, theme: ctx.theme, slides, footer, fonts: fonts.length ? fonts : undefined, title: first(core, 'title')?.textContent || undefined, author: first(core, 'creator')?.textContent || undefined }
   return { deck, warnings: [...ctx.warnings] }
 }
 

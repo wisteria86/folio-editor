@@ -157,7 +157,10 @@ export interface Deck {
   title?: string
   author?: string
   footer?: { text: string; number: boolean; date: boolean; hideOnTitle: boolean }
+  /** Fonts embedded in the PowerPoint file, kept as the original .fntdata bytes (base64). */
+  fonts?: EmbeddedFont[]
 }
+export interface EmbeddedFont { family: string; kind: 'regular' | 'bold' | 'italic' | 'boldItalic'; data: string }
 
 // ---------------------------------------------------------------------------
 // Ids and copies
@@ -247,6 +250,7 @@ export function fillCss(f: Fill | null | undefined, t: Theme): string {
 
 export const fontCss = (family: string | undefined, t: Theme) => {
   const f = !family || family === '+mn' ? t.fonts.minor : family === '+mj' ? t.fonts.major : family
+  if (/mono|courier|consolas/i.test(f)) return `"${f}", Consolas, "Courier New", monospace`
   return `"${f}", ${f === 'Calibri' || f === 'Calibri Light' ? 'Carlito, ' : ''}"Segoe UI", system-ui, sans-serif`
 }
 

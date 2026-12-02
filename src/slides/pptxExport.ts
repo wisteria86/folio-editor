@@ -734,10 +734,21 @@ export async function exportPptx(deck: Deck): Promise<Uint8Array> {
   presRels.add('theme', 'theme/theme1.xml')
   presRels.add('tableStyles', 'tableStyles.xml')
 
+  // Embedded fonts go back out as they came in.
+  const fontList = (deck.fonts || []).reduce((m, f) => { (m[f.family] ||= []).push(f); return m }, {} as Record<string, NonNullable<Deck['fonts']>>)
+  let fontN = 0
+  const embedded = Object.entries(fontList).map(([family, list]) => `<p:embeddedFont><p:font typeface="${x(family)}"/>${['regular', 'bold', 'italic', 'boldItalic'].map((k) => {
+    const f = list.find((v) => v.kind === k)
+    if (!f) return ''
+    const path = `fonts/font${++fontN}.fntdata`
+    zip.file('ppt/' + path, f.data, { base64: true })
+    return `<p:${k} r:id="${presRels.add('font', path)}"/>`
+  }).join('')}</p:embeddedFont>`).join('')
+  if (fontN) o.defaults.add('fntdata')
   const defText = `<p:defaultTextStyle><a:defPPr><a:defRPr lang="en-US"/></a:defPPr>${Array.from({ length: 9 }, (_, i) => `<a:lvl${i + 1}pPr marL="${i * 457200}" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1800" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${i + 1}pPr>`).join('')}</p:defaultTextStyle>`
   const sizeType = W === 1280 && H === 720 ? '' : W === 960 && H === 720 ? ' type="screen4x3"' : ' type="custom"'
-  zip.file('ppt/presentation.xml', HEAD + `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="${masterRid}"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="${notesRid}"/></p:notesMasterIdLst>` +
-    `<p:sldIdLst>${slideRids.map((r, i) => `<p:sldId id="${256 + i}" r:id="${r}"/>`).join('')}</p:sldIdLst><p:sldSz cx="${emu(W)}" cy="${emu(H)}"${sizeType}/><p:notesSz cx="6858000" cy="9144000"/>${defText}</p:presentation>`)
+  zip.file('ppt/presentation.xml', HEAD + `<p:presentation ${NS} saveSubsetFonts="1"${fontN ? ' embedTrueTypeFonts="1"' : ''}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="${masterRid}"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="${notesRid}"/></p:notesMasterIdLst>` +
+    `<p:sldIdLst>${slideRids.map((r, i) => `<p:sldId id="${256 + i}" r:id="${r}"/>`).join('')}</p:sldIdLst><p:sldSz cx="${emu(W)}" cy="${emu(H)}"${sizeType}/><p:notesSz cx="6858000" cy="9144000"/>${embedded ? `<p:embeddedFontLst>${embedded}</p:embeddedFontLst>` : ''}${defText}</p:presentation>`)
   zip.file('ppt/_rels/presentation.xml.rels', presRels.xml())
   zip.file('ppt/presProps.xml', HEAD + `<p:presentationPr ${NS}/>`)
   zip.file('ppt/viewProps.xml', HEAD + `<p:viewPr ${NS}><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`)
@@ -752,7 +763,7 @@ export async function exportPptx(deck: Deck): Promise<Uint8Array> {
   root.add('extended-properties', 'docProps/app.xml')
   zip.file('_rels/.rels', root.xml().replace(`${REL}/metadata/core-properties`, 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties'))
 
-  const MIME: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', webp: 'image/webp', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }
+  const MIME: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', webp: 'image/webp', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fntdata: 'application/x-fontdata' }
   const defaults = [...o.defaults].filter((e) => MIME[e]).map((e) => `<Default Extension="${e}" ContentType="${MIME[e]}"/>`).join('')
   zip.file('[Content_Types].xml', HEAD + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${defaults}` +
     `<Override PartName="/ppt/presentation.xml" ContentType="${ct}.presentation.main+xml"/>` +
