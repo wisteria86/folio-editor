@@ -44,7 +44,7 @@ interface FolioBridge {
   openPath(p: string): Promise<OpenedFile>
   pendingOpen(): Promise<OpenedFile | null>
   save(o: SaveOptions): Promise<{ path: string; name: string } | null>
-  exportPdf(o: { suggestedName: string; pageSize: string }): Promise<{ path: string; name: string } | null>
+  exportPdf(o: { suggestedName: string; pageSize: string | { width: number; height: number } }): Promise<{ path: string; name: string } | null>
   print(): Promise<{ ok: boolean }>
   recent(): Promise<string[]>
   reveal(p: string): Promise<void>
@@ -63,6 +63,15 @@ interface FolioBridge {
   onMenu(cb: (id: string) => void): () => void
   onOpenPath(cb: (p: string) => void): () => void
   onBeforeClose(cb: () => void): () => void
+  // Slide show on a second screen
+  showDisplays?(): Promise<number>
+  showOpen?(deck: unknown, force?: boolean): Promise<{ external: boolean } | null>
+  showSend?(msg: unknown): Promise<void>
+  showClose?(): Promise<void>
+  showReady?(): Promise<void>
+  showInput?(msg: unknown): void
+  onShowMsg?(cb: (m: never) => void): () => void
+  onShowInput?(cb: (m: never) => void): () => void
 }
 
 declare global {
@@ -97,18 +106,23 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(s)
 }
 
+/** Formats that travel as base64 rather than text. */
+export const BINARY = new Set(['docx', 'odt', 'pdf', 'pptx', 'ppsx', 'potx', 'pptm'])
+/** Files that open in presentation mode. */
+export const PRESENTATION_EXTS = new Set(['pptx', 'ppsx', 'potx', 'pptm'])
+
 export const platform = {
   async openDialog(): Promise<OpenedFile | null> {
     if (desktop) return desktop.openDialog()
     return new Promise((resolve) => {
       const input = document.createElement('input')
       input.type = 'file'
-      input.accept = '.docx,.odt,.pdf,.rtf,.folio,.html,.htm,.md,.markdown,.txt'
+      input.accept = '.docx,.pptx,.ppsx,.potx,.odt,.pdf,.rtf,.folio,.html,.htm,.md,.markdown,.txt'
       input.onchange = async () => {
         const f = input.files?.[0]
         if (!f) return resolve(null)
         const ext = f.name.split('.').pop()!.toLowerCase()
-        if (ext === 'docx' || ext === 'odt' || ext === 'pdf') resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
+        if (BINARY.has(ext)) resolve({ name: f.name, ext, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) })
         else resolve({ name: f.name, ext, text: await f.text() })
       }
       input.click()
@@ -133,7 +147,7 @@ export const platform = {
     return { dir: '', written: files.length }
   },
 
-  async exportPdf(suggestedName: string, pageSize: string) {
+  async exportPdf(suggestedName: string, pageSize: string | { width: number; height: number }) {
     if (desktop) return desktop.exportPdf({ suggestedName, pageSize })
     window.print() // browser: the print dialog offers "Save as PDF"
     return null

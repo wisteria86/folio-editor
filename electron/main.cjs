@@ -1,5 +1,5 @@
 // Electron main process: windows, native menus, and everything that touches the disk.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, screen } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 
@@ -13,12 +13,14 @@ let pendingOpenPath = null // a file passed on the command line or by the OS
 let allowClose = false
 
 const OPEN_FILTERS = [
-  { name: 'Documents', extensions: ['docx', 'odt', 'pdf', 'rtf', 'folio', 'html', 'htm', 'md', 'markdown', 'txt'] },
+  { name: 'Documents and presentations', extensions: ['docx', 'pptx', 'ppsx', 'potx', 'odt', 'pdf', 'rtf', 'folio', 'html', 'htm', 'md', 'markdown', 'txt'] },
+  { name: 'PowerPoint presentations', extensions: ['pptx', 'ppsx', 'potx'] },
   { name: 'All files', extensions: ['*'] },
 ]
 
 const EXPORT_FILTERS = {
   docx: { name: 'Word document', extensions: ['docx'] },
+  pptx: { name: 'PowerPoint presentation', extensions: ['pptx'] },
   odt: { name: 'OpenDocument text', extensions: ['odt'] },
   rtf: { name: 'Rich Text Format', extensions: ['rtf'] },
   epub: { name: 'E-book', extensions: ['epub'] },
@@ -41,12 +43,15 @@ async function addRecent(filePath) {
   app.addRecentDocument(filePath)
 }
 
+const BINARY = new Set(['docx', 'odt', 'pdf', 'pptx', 'ppsx', 'potx', 'pptm'])
+const OPENABLE = /\.(docx|pptx|ppsx|potx|odt|rtf|folio|md|txt|html?)$/i
+
 async function readDocFile(filePath, remember = true) {
   const ext = path.extname(filePath).slice(1).toLowerCase()
   const data = await fs.readFile(filePath)
   if (remember) await addRecent(filePath)
   // Binary formats travel as base64; text formats as utf8 strings.
-  if (ext === 'docx' || ext === 'odt' || ext === 'pdf') return { path: filePath, name: path.basename(filePath), ext, base64: data.toString('base64') }
+  if (BINARY.has(ext)) return { path: filePath, name: path.basename(filePath), ext, base64: data.toString('base64') }
   return { path: filePath, name: path.basename(filePath), ext, text: data.toString('utf8') }
 }
 
@@ -63,6 +68,7 @@ function buildMenu() {
       label: 'File',
       submenu: [
         { label: 'New', accelerator: 'CmdOrCtrl+N', click: cmd('new') },
+        { label: 'New presentation', click: cmd('newPresentation') },
         { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: cmd('open') },
         { type: 'separator' },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: cmd('save') },
@@ -73,6 +79,7 @@ function buildMenu() {
           submenu: [
             { label: 'PDF…', click: cmd('export:pdf') },
             { label: 'Word (.docx)…', click: cmd('export:docx') },
+            { label: 'PowerPoint (.pptx)…', click: cmd('export:pptx') },
             { label: 'OpenDocument (.odt)…', click: cmd('export:odt') },
             { label: 'Rich Text (.rtf)…', click: cmd('export:rtf') },
             { label: 'E-book (.epub)…', click: cmd('export:epub') },
@@ -95,6 +102,9 @@ function buildMenu() {
         { label: 'Focus mode', accelerator: 'CmdOrCtrl+Shift+F', click: cmd('focus') },
         { label: 'Toolbar', click: cmd('toolbar') },
         { label: 'Toggle dark theme', click: cmd('theme') },
+        { type: 'separator' },
+        { label: 'Slide show from beginning', accelerator: 'F5', click: cmd('show:start') },
+        { label: 'Slide show from current slide', accelerator: 'Shift+F5', click: cmd('show:current') },
         { type: 'separator' },
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' },
         { type: 'separator' },
@@ -158,6 +168,7 @@ function createWindow() {
     Menu.buildFromTemplate(items).popup()
   })
 
+  win.on('closed', () => { if (audience && !audience.isDestroyed()) audience.close() })
   win.on('close', (e) => {
     if (allowClose) return
     e.preventDefault()
@@ -199,7 +210,7 @@ ipcMain.handle('file:save', async (_e, { path: filePath, format, data, encoding,
   const tmp = target + '.folio-tmp'
   await fs.writeFile(tmp, buf)
   await fs.rename(tmp, target)
-  if (['docx', 'odt', 'rtf', 'folio'].includes(format)) await addRecent(target)
+  if (['docx', 'pptx', 'odt', 'rtf', 'folio'].includes(format)) await addRecent(target)
   return { path: target, name: path.basename(target) }
 })
 
@@ -240,7 +251,7 @@ ipcMain.handle('file:save-many', async (_e, files) => {
 })
 
 // Library: folders the user chose, scanned for documents.
-const DOC_EXTS = new Set(['docx', 'odt', 'pdf', 'rtf', 'folio', 'md', 'markdown', 'txt', 'html', 'htm'])
+const DOC_EXTS = new Set(['docx', 'pptx', 'odt', 'pdf', 'rtf', 'folio', 'md', 'markdown', 'txt', 'html', 'htm'])
 const SKIP_DIRS = new Set(['node_modules', 'AppData', '$RECYCLE.BIN', 'System Volume Information', 'Library'])
 
 ipcMain.handle('library:pick-folder', async () => {
@@ -342,10 +353,48 @@ ipcMain.handle('versions:save', async (_e, key, entry, data) => {
   return id
 })
 
+// ---- Slide show on a second screen: an audience window driven by the presenter view ----
+let audience = null
+let showDeck = null
+let showState = null
+ipcMain.handle('show:displays', async () => screen.getAllDisplays().length)
+ipcMain.handle('show:open', async (_e, deck, force) => {
+  const displays = screen.getAllDisplays()
+  const primary = screen.getDisplayNearestPoint(win.getBounds())
+  const other = displays.find((d) => d.id !== primary.id)
+  if (!other && !force) return { external: false }
+  const target = other || primary
+  showDeck = deck
+  showState = null
+  if (audience && !audience.isDestroyed()) audience.close()
+  audience = new BrowserWindow({
+    x: target.bounds.x, y: target.bounds.y, width: target.bounds.width, height: target.bounds.height,
+    fullscreen: !!other, frame: !other ? true : false, backgroundColor: '#000000', title: 'Folio slide show',
+    icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  audience.setMenu(null)
+  audience.on('closed', () => { audience = null; send('show:input', { type: 'closed' }) })
+  if (isDev) audience.loadURL(process.env.VITE_DEV_SERVER_URL + '#audience')
+  else audience.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: 'audience' })
+  return { external: !!other }
+})
+ipcMain.handle('show:ready', async (e) => {
+  if (!audience || e.sender !== audience.webContents) return
+  audience.webContents.send('show:msg', { type: 'deck', deck: showDeck })
+  if (showState) audience.webContents.send('show:msg', showState)
+})
+ipcMain.handle('show:send', async (_e, msg) => {
+  if (msg && msg.type === 'state') showState = msg
+  if (audience && !audience.isDestroyed()) audience.webContents.send('show:msg', msg)
+})
+ipcMain.handle('show:close', async () => { if (audience && !audience.isDestroyed()) audience.close(); audience = null })
+ipcMain.on('show:input', (_e, msg) => send('show:input', msg))
+
 ipcMain.handle('app:set-title', async (_e, title) => { if (win) win.setTitle(title) })
 
 // ---- App lifecycle ----
-const argFile = process.argv.slice(isDev ? 2 : 1).find((a) => /\.(docx|odt|rtf|folio|md|txt|html?)$/i.test(a))
+const argFile = process.argv.slice(isDev ? 2 : 1).find((a) => OPENABLE.test(a))
 if (argFile) pendingOpenPath = path.resolve(argFile)
 
 app.on('open-file', (e, filePath) => { // macOS double-click
@@ -358,7 +407,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_e, argv) => {
-    const f = argv.find((a) => /\.(docx|odt|rtf|folio|md|txt|html?)$/i.test(a))
+    const f = argv.find((a) => OPENABLE.test(a))
     if (win) {
       if (win.isMinimized()) win.restore()
       win.focus()
